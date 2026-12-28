@@ -117,8 +117,8 @@ const common = (visit: string) => ({
   $geoip_disable: true,
   app: "ai-output-checker",
   $session_id: visit,
-  $current_url: "https://ai-output-checker.vercel.app/",
-  $host: "ai-output-checker.vercel.app",
+  $current_url: "https://passorflag.com/",
+  $host: "passorflag.com",
   $pathname: "/",
   $device_type: "Desktop",
   $browser: "Chrome",
@@ -142,7 +142,7 @@ test("page_opened answers with a visit id, and the whole event is right", async 
     timestamp: new Date(now).toISOString(),
     properties: {
       ...common(visit),
-      $current_url: "https://ai-output-checker.vercel.app/?utm_source=hn&utm_medium=post_1&utm_campaign=a.b-c",
+      $current_url: "https://passorflag.com/?utm_source=hn&utm_medium=post_1&utm_campaign=a.b-c",
       $referrer: "news.example.com",
       $referring_domain: "news.example.com",
       utm_source: "hn",
@@ -152,9 +152,11 @@ test("page_opened answers with a visit id, and the whole event is right", async 
   });
 });
 
-test("without a referrer, or from our own host, it is $direct; a bad optional value is left out", async () => {
+test("without a referrer, or from one of our own addresses, it is $direct; a bad optional value is left out", async () => {
   const bad = [
     {},
+    { referrer: "passorflag.com" },
+    { referrer: "WWW.passorflag.com" },
     { referrer: "ai-output-checker.vercel.app" },
     { referrer: "https://a.example/path" },
     { referrer: "a.example/path" },

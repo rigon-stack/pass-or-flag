@@ -1,13 +1,13 @@
-# ai-output-checker
+# Pass or Flag
 
-[![CI](https://github.com/rigon-stack/ai-output-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/rigon-stack/ai-output-checker/actions/workflows/ci.yml)
+[![CI](https://github.com/rigon-stack/pass-or-flag/actions/workflows/ci.yml/badge.svg)](https://github.com/rigon-stack/pass-or-flag/actions/workflows/ci.yml)
 
 A small HTTP service that checks AI-generated text against your own rules before you use it.
 You send the text and a list of rules; a model says whether the text passes or should be flagged, which rules it breaks, why, and which words break them.
 Checks run on **our own server** (two models behind a small program, [the gate](gate/README.md)). OpenRouter is only a backup, and a text goes there only when the caller asks for it.
 Checking through the API needs an API key. A web page can check without a key (see [Web routes](#web-routes)).
 
-Try it: https://ai-output-checker.vercel.app (no key needed)
+Try it: https://passorflag.com/?utm_source=github (no key needed)
 
 ![The Normal view in light, with the Healthcare ad example flagged](docs/images/demo-normal-light.png)
 
@@ -24,7 +24,7 @@ Try it: https://ai-output-checker.vercel.app (no key needed)
 
 ## Web page
 
-[ai-output-checker.vercel.app](https://ai-output-checker.vercel.app/) is a site for trying the checker without a key: a form (Normal) and a small command line (CLI), in light and dark, with a [privacy page](https://ai-output-checker.vercel.app/privacy) and [terms](https://ai-output-checker.vercel.app/terms). It is plain HTML, CSS and JavaScript in `public/`, with no build step, and uses the [web routes](#web-routes), `GET /web/status`, `POST /web/feedback` and `POST /web/notes`.
+[passorflag.com](https://passorflag.com/) is a site for trying the checker without a key: a form (Normal) and a small command line (CLI), in light and dark, with a [privacy page](https://passorflag.com/privacy) and [terms](https://passorflag.com/terms). It is plain HTML, CSS and JavaScript in `public/`, with no build step, and uses the [web routes](#web-routes), `GET /web/status`, `POST /web/feedback` and `POST /web/notes`.
 
 - Checks run on our own server. While a check waits, the page shows its real place in line; pass or flag comes first, then the exact words and the reasons.
 - The page sends a text to OpenRouter only after a click on a button that names OpenRouter (or `--openrouter` in the CLI), and says before that click that OpenRouter may store it.

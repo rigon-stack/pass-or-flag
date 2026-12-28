@@ -245,9 +245,9 @@ test("back after more than 30 minutes with a check still running: the old visit 
 /* ---------- where a visitor came from ---------- */
 
 test("only the host of the page before, and only utm values that look like one", () => {
-  const here = { hostname: "ai-output-checker.vercel.app", search: "?utm_source=hn&utm_medium=a%20b&utm_campaign=" + "x".repeat(41) + "&q=secret" };
+  const here = { hostname: "passorflag.com", search: "?utm_source=hn&utm_medium=a%20b&utm_campaign=" + "x".repeat(41) + "&q=secret" };
   assert.deepEqual(N.arrivedFrom("https://user:pw@news.example.com:8443/secret?q=secret#secret", here), { referrer: "news.example.com", utm_source: "hn" });
-  for (const none of ["", "nonsense", "https://ai-output-checker.vercel.app/privacy", "about:blank", `https://${"a.".repeat(50)}example/`]) {
+  for (const none of ["", "nonsense", "https://passorflag.com/privacy", "about:blank", `https://${"a.".repeat(50)}example/`]) {
     assert.deepEqual(N.arrivedFrom(none, { ...here, search: "" }), {}, none);
   }
 });

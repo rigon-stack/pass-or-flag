@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://ai-output-checker.vercel.app/sitemap.xml
+Sitemap: https://passorflag.com/sitemap.xml

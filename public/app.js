@@ -19,7 +19,7 @@ const env = {
 };
 const now = () => Date.now();
 
-const CURL = `curl https://ai-output-checker.vercel.app/check \\
+const CURL = `curl https://passorflag.com/check \\
 -H "Authorization: Bearer YOUR_API_KEY" \\
 -H "Content-Type: application/json" \\
 -d '{"text": "Lose 10 kg in a week, guaranteed!",

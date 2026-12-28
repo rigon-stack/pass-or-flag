@@ -28,7 +28,7 @@ test("GET / serves the web page", async () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type") ?? "", /^text\/html/);
   const html = await res.text();
-  assert.match(html, /<title>Check text against your own rules \| ai-output-checker<\/title>/);
+  assert.match(html, /<title>Check text against your own rules \| Pass or Flag<\/title>/);
   assert.match(html, /<script src="\/app\.js" type="module"><\/script>/);
 });
 
@@ -40,7 +40,7 @@ test("the page has exactly one h1", async () => {
 test("the head has the canonical link and the Google verification line", async () => {
   const html = await (await fetch(`${baseUrl}/`)).text();
   const head = html.slice(0, html.indexOf("</head>"));
-  assert.deepEqual(head.match(/<link rel="canonical"[^>]*>/g), ['<link rel="canonical" href="https://ai-output-checker.vercel.app/">']);
+  assert.deepEqual(head.match(/<link rel="canonical"[^>]*>/g), ['<link rel="canonical" href="https://passorflag.com/">']);
   // Google checks this line again from time to time: without it the site loses its Search Console access.
   const line = '<meta name="google-site-verification" content="NSVdt7DYUrTrPvfT1JjVBPFEjgTxC-Q7JG34D-s1hIk" />';
   assert.ok(head.split("\n").includes(line), "the google-site-verification line is missing or changed");
@@ -63,7 +63,7 @@ test("GET /robots.txt allows everything and names the sitemap", async () => {
   const text = await res.text();
   assert.match(text, /^User-agent: \*$/m);
   assert.doesNotMatch(text, /^Disallow:/im);
-  assert.match(text, /^Sitemap: https:\/\/ai-output-checker\.vercel\.app\/sitemap\.xml$/m);
+  assert.match(text, /^Sitemap: https:\/\/passorflag\.com\/sitemap\.xml$/m);
 });
 
 test("GET /sitemap.xml holds the three pages", async () => {
@@ -71,7 +71,7 @@ test("GET /sitemap.xml holds the three pages", async () => {
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type") ?? "", /^(application|text)\/xml/);
   const xml = await res.text();
-  assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]), ["", "privacy", "terms"].map((p) => `https://ai-output-checker.vercel.app/${p}`));
+  assert.deepEqual([...xml.matchAll(/<loc>(.*?)<\/loc>/g)].map((m) => m[1]), ["", "privacy", "terms"].map((p) => `https://passorflag.com/${p}`));
 });
 
 test("no page has inline styles, scripts or handlers: the security header would drop them silently", async () => {
@@ -95,12 +95,12 @@ test("/privacy and /terms: headers, title, canonical link, links, and nothing le
     assert.match(res.headers.get("content-type") ?? "", /^text\/html/);
     for (const name of security) assert.equal(res.headers.get(name), home.headers.get(name), `${path} ${name}`);
     const html = await res.text();
-    assert.ok(html.includes(`<title>${title} | ai-output-checker</title>`));
-    assert.ok(html.includes(`<link rel="canonical" href="https://ai-output-checker.vercel.app${path}">`));
+    assert.ok(html.includes(`<title>${title} | Pass or Flag</title>`));
+    assert.ok(html.includes(`<link rel="canonical" href="https://passorflag.com${path}">`));
     assert.match(html, /<meta name="description" content="[^"]{50,160}">/);
     assert.equal(html.match(/<h1\b/g)?.length, 1);
     assert.match(html, /<time datetime="\d{4}-\d\d-\d\d">/);
-    assert.ok(html.includes('href="mailto:aioutputchecker@gmail.com"') && html.includes('<a class="name" href="/"') && html.includes(`<a href="${other}">`));
+    assert.ok(html.includes('href="mailto:hello@passorflag.com"') && html.includes('<a class="name" href="/"') && html.includes(`<a href="${other}">`));
     assert.doesNotMatch(html, /\{\{|\}\}|\.dc\.html|TODO|lorem|\[[A-Z]/i);
   }
   const main = await readFile(new URL("index.html", PUBLIC), "utf8");
@@ -122,6 +122,14 @@ test("not being counted: the link on the privacy page, and the quiet line in the
   assert.match(footer, /<p id="uncounted"[^>]* hidden>Visits from this browser aren't counted\. <button type="button" id="count-again">Count them again<\/button><\/p>/);
   // Only the main page sends notes.
   for (const file of ["text-page.js", "theme-buttons.js", "theme.js"]) assert.doesNotMatch(await readFile(new URL(file, PUBLIC), "utf8"), /notes/, file);
+});
+
+test("no file in public/ has the old name", async () => {
+  const files = (await readdir(PUBLIC, { recursive: true, withFileTypes: true })).filter((f) => f.isFile() && !/\.(png|woff2)$/.test(f.name));
+  for (const name of ["index.html", "app.js", "styles.css", "robots.txt", "sitemap.xml", "icon.svg"]) assert.ok(files.some((f) => f.name === name), name);
+  for (const { parentPath, name } of files) {
+    assert.doesNotMatch(await readFile(`${parentPath}/${name}`, "utf8"), /ai-output-checker|aioutputchecker/i, name);
+  }
 });
 
 test("the page counts with the same limits as the API", async () => {
