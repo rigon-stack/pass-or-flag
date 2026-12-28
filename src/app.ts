@@ -270,7 +270,7 @@ const noStore: RequestHandler = (req, res, next) => {
   next();
 };
 
-// The page's notes about a visit (src/notes.ts). PostHog gets them after the answer, like the notice below.
+// The page's notes about a visit (src/notes.ts). PostHog gets them after the answer, like the emails below.
 function sendNote(res: Response, { status, body, deliver }: NoteAnswer): void {
   res.status(status);
   if (body) res.json(body);
@@ -285,12 +285,12 @@ const noteErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
 };
 app.post("/web/notes", noStore, express.json({ limit: MAX_NOTE_SIZE }), noteHandler, noteErrorHandler);
 
-// Feedback from the web page. The notice to us goes out after the answer, so the visitor never waits for it; waitUntil
-// keeps the function on Vercel alive until it is done.
+// Feedback from the web page. The emails go out after the answer, so the visitor never waits for them; waitUntil
+// keeps the function on Vercel alive until they are done.
 app.post("/web/feedback", noStore, parseJson, async (req, res) => {
-  const { answer, notify } = await sendFeedback(req.body, feedbackVisitorOf(req));
+  const { answer, deliver } = await sendFeedback(req.body, feedbackVisitorOf(req));
   send(res, answer);
-  if (notify) waitUntil(notify());
+  if (deliver) waitUntil(deliver());
 });
 
 // Once a day, called by Vercel (schedules in vercel.json). Nothing happens without the right secret.

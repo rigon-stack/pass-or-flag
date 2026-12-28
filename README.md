@@ -172,6 +172,7 @@ No key needed. Body `{ "message", "topic", "email" }`; only `message` is require
 - `400 invalid_input` or `413 input_too_large`; `message` names the field.
 - `429 too_many_messages` with `Retry-After`: at most 3 messages an hour per visitor (fixed hours, counted like the [speed limit](#speed-limit) but separately), and 200 a day (UTC) for everybody together. Only saved messages count.
 - After the answer, a notice goes to `FEEDBACK_TO` through [Resend](https://resend.com), waiting at most 5 s. It has only the topic, never the message or the visitor's email. If it fails, the message is still saved. After 20 messages in a day there are no more single notices; the daily cleanup sends one for all that are still without one.
+- A visitor who left an email gets one short automatic answer from `hello@passorflag.com`, at the same time as the notice and with the same time limit. Anybody can type a stranger's email, so its text is always the same and never has anything the visitor typed. At most one goes to the same address in 24 hours and 20 a day (UTC) to everybody together, and none to anything but a plain address or to an address of our own. A message that gets none is still saved.
 - To read the messages, look in the `feedback` table.
 
 ### `POST /web/notes`
@@ -335,8 +336,8 @@ Set these in the Vercel project's environment variables:
 | `GATE_URL` | Our own server's HTTPS address (Tailscale Funnel), like `https://name.example.ts.net` |
 | `GATE_SECRET` | The secret the gate was started with |
 | `CRON_SECRET` | At least 16 random characters, for the daily cleanup. Vercel fixes it when it builds: set it before the deploy, and deploy again after changing it. Production only: Vercel's docs say schedules can run on Preview deployments too, and without the secret those runs are a `401` |
-| `RESEND_API_KEY` | Optional: a [Resend](https://resend.com) key for the notices |
-| `FEEDBACK_TO` | Optional: where the notices go. It must be the address of the Resend account, because the sender `onboarding@resend.dev` reaches no other |
+| `RESEND_API_KEY` | Optional: a [Resend](https://resend.com) key for the notices and the automatic answers to visitors. passorflag.com must be verified in that account |
+| `FEEDBACK_TO` | Optional: where the notices go. Without it there are no notices, but visitors still get their automatic answer |
 | `POSTHOG_KEY` | Optional: the PostHog project key, for [counting visits](#counting-visits). Set it for **Production only**, and before the deploy: a deployment keeps the variables it was built with |
 
 Without `GATE_URL` or `GATE_SECRET`, or with a `GATE_URL` that isn't https, the app still starts and treats our server as down (logged once, without the values).
