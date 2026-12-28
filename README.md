@@ -320,7 +320,9 @@ npm run typecheck
 
 ## Deployment
 
-The app runs on [Vercel](https://vercel.com) with a [Neon](https://neon.com) Postgres database. Vercel detects `src/app.ts` as the entry file, so there is no `api/` folder. `vercel.json` adds response headers and the daily cleanup; the files in `public/` are served from the CDN, except for `/`, `/privacy` and `/terms`, which go through Express.
+The app runs on [Vercel](https://vercel.com) with a [Neon](https://neon.com) Postgres database. Vercel detects `src/app.ts` as the entry file, so there is no `api/` folder. `vercel.json` adds response headers, the daily cleanup and the redirects from the old address; the files in `public/` are served from the CDN, except for `/`, `/privacy` and `/terms`, which go through Express.
+
+The old address, `ai-output-checker.vercel.app`, still answers API calls; only its pages (`/`, `/privacy` and `/terms`) redirect to passorflag.com. Many HTTP clients drop the API key when they are redirected to another host, and the daily cleanup must get an answer, not a redirect.
 
 Set these in the Vercel project's environment variables:
 

@@ -116,6 +116,22 @@ test("vercel.json sends every page the same Content Security Policy, with and wi
   assert.deepEqual(pages[0]!.headers, [{ key: "Content-Security-Policy", value: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }]);
 });
 
+// Anything else must keep answering at the old address: API clients drop their key on a redirect to another host, and a
+// redirected cleanup would quietly delete nothing.
+test("vercel.json redirects exactly the three pages, and only from the old address", async () => {
+  const config = JSON.parse(await readFile(new URL("../vercel.json", import.meta.url), "utf8"));
+  assert.deepEqual(
+    config.redirects,
+    ["/", "/privacy", "/terms"].map((path) => ({
+      source: path,
+      has: [{ type: "host", value: "ai-output-checker\\.vercel\\.app" }],
+      destination: `https://passorflag.com${path}`,
+      permanent: true,
+    })),
+  );
+  for (const other of ["routes", "rewrites", "bulkRedirectsPath"]) assert.ok(!(other in config), other);
+});
+
 test("not being counted: the link on the privacy page, and the quiet line in the footer, hidden until it is needed", async () => {
   assert.ok((await readFile(new URL("privacy.html", PUBLIC), "utf8")).includes('<a href="/?count=off">Open this link</a>'));
   const footer = /<footer.*<\/footer>/s.exec(await readFile(new URL("index.html", PUBLIC), "utf8"))![0];
