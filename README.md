@@ -1,13 +1,13 @@
-# ai-output-checker
+# Pass or Flag
 
-[![CI](https://github.com/rigon-stack/ai-output-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/rigon-stack/ai-output-checker/actions/workflows/ci.yml)
+[![CI](https://github.com/rigon-stack/pass-or-flag/actions/workflows/ci.yml/badge.svg)](https://github.com/rigon-stack/pass-or-flag/actions/workflows/ci.yml)
 
 A small HTTP service that checks AI-generated text against your own rules before you use it.
 You send the text and a list of rules; a model says whether the text passes or should be flagged, which rules it breaks, why, and which words break them.
 Checks run on **our own server** (two models behind a small program, [the gate](gate/README.md)). OpenRouter is only a backup, and a text goes there only when the caller asks for it.
 Checking through the API needs an API key. A web page can check without a key (see [Web routes](#web-routes)).
 
-Try it: https://ai-output-checker.vercel.app (no key needed)
+Try it: https://passorflag.com/?utm_source=github (no key needed)
 
 ![The Normal view in light, with the Healthcare ad example flagged](docs/images/demo-normal-light.png)
 
@@ -24,7 +24,7 @@ Try it: https://ai-output-checker.vercel.app (no key needed)
 
 ## Web page
 
-[ai-output-checker.vercel.app](https://ai-output-checker.vercel.app/) is a site for trying the checker without a key: a form (Normal) and a small command line (CLI), in light and dark, with a [privacy page](https://ai-output-checker.vercel.app/privacy) and [terms](https://ai-output-checker.vercel.app/terms). It is plain HTML, CSS and JavaScript in `public/`, with no build step, and uses the [web routes](#web-routes), `GET /web/status`, `POST /web/feedback` and `POST /web/notes`.
+[passorflag.com](https://passorflag.com/) is a site for trying the checker without a key: a form (Normal) and a small command line (CLI), in light and dark, with a [privacy page](https://passorflag.com/privacy) and [terms](https://passorflag.com/terms). It is plain HTML, CSS and JavaScript in `public/`, with no build step, and uses the [web routes](#web-routes), `GET /web/status`, `POST /web/feedback` and `POST /web/notes`.
 
 - Checks run on our own server. While a check waits, the page shows its real place in line; pass or flag comes first, then the exact words and the reasons.
 - The page sends a text to OpenRouter only after a click on a button that names OpenRouter (or `--openrouter` in the CLI), and says before that click that OpenRouter may store it.
@@ -172,6 +172,7 @@ No key needed. Body `{ "message", "topic", "email" }`; only `message` is require
 - `400 invalid_input` or `413 input_too_large`; `message` names the field.
 - `429 too_many_messages` with `Retry-After`: at most 3 messages an hour per visitor (fixed hours, counted like the [speed limit](#speed-limit) but separately), and 200 a day (UTC) for everybody together. Only saved messages count.
 - After the answer, a notice goes to `FEEDBACK_TO` through [Resend](https://resend.com), waiting at most 5 s. It has only the topic, never the message or the visitor's email. If it fails, the message is still saved. After 20 messages in a day there are no more single notices; the daily cleanup sends one for all that are still without one.
+- A visitor who left an email gets one short automatic answer from `hello@passorflag.com`, at the same time as the notice and with the same time limit. Anybody can type a stranger's email, so its text is always the same and never has anything the visitor typed. At most one goes to the same address in 24 hours and 20 a day (UTC) to everybody together, and none to anything but a plain address or to an address of our own. A message that gets none is still saved.
 - To read the messages, look in the `feedback` table.
 
 ### `POST /web/notes`
@@ -320,7 +321,9 @@ npm run typecheck
 
 ## Deployment
 
-The app runs on [Vercel](https://vercel.com) with a [Neon](https://neon.com) Postgres database. Vercel detects `src/app.ts` as the entry file, so there is no `api/` folder. `vercel.json` adds response headers and the daily cleanup; the files in `public/` are served from the CDN, except for `/`, `/privacy` and `/terms`, which go through Express.
+The app runs on [Vercel](https://vercel.com) with a [Neon](https://neon.com) Postgres database. Vercel detects `src/app.ts` as the entry file, so there is no `api/` folder. `vercel.json` adds response headers, the daily cleanup and the redirects from the old address; the files in `public/` are served from the CDN, except for `/`, `/privacy` and `/terms`, which go through Express.
+
+The old address, `ai-output-checker.vercel.app`, still answers API calls; only its pages (`/`, `/privacy` and `/terms`) redirect to passorflag.com. Many HTTP clients drop the API key when they are redirected to another host, and the daily cleanup must get an answer, not a redirect.
 
 Set these in the Vercel project's environment variables:
 
@@ -333,8 +336,8 @@ Set these in the Vercel project's environment variables:
 | `GATE_URL` | Our own server's HTTPS address (Tailscale Funnel), like `https://name.example.ts.net` |
 | `GATE_SECRET` | The secret the gate was started with |
 | `CRON_SECRET` | At least 16 random characters, for the daily cleanup. Vercel fixes it when it builds: set it before the deploy, and deploy again after changing it. Production only: Vercel's docs say schedules can run on Preview deployments too, and without the secret those runs are a `401` |
-| `RESEND_API_KEY` | Optional: a [Resend](https://resend.com) key for the notices |
-| `FEEDBACK_TO` | Optional: where the notices go. It must be the address of the Resend account, because the sender `onboarding@resend.dev` reaches no other |
+| `RESEND_API_KEY` | Optional: a [Resend](https://resend.com) key for the notices and the automatic answers to visitors. passorflag.com must be verified in that account |
+| `FEEDBACK_TO` | Optional: where the notices go. Without it there are no notices, but visitors still get their automatic answer |
 | `POSTHOG_KEY` | Optional: the PostHog project key, for [counting visits](#counting-visits). Set it for **Production only**, and before the deploy: a deployment keeps the variables it was built with |
 
 Without `GATE_URL` or `GATE_SECRET`, or with a `GATE_URL` that isn't https, the app still starts and treats our server as down (logged once, without the values).

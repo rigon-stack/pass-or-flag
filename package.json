@@ -1,5 +1,5 @@
 {
-  "name": "ai-output-checker",
+  "name": "pass-or-flag",
   "version": "0.1.0",
   "private": true,
   "type": "module",

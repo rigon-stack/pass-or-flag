@@ -4,7 +4,7 @@ import { checkDb, pool } from "./db.js";
 await checkDb();
 const port = Number(process.env.PORT ?? 3000);
 const server = app.listen(port, () => {
-  console.log(`ai-output-checker listening on http://localhost:${port}`);
+  console.log(`Pass or Flag listening on http://localhost:${port}`);
 });
 
 const shutdown = () => {

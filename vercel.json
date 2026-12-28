@@ -3,6 +3,11 @@
   "schedules": {
     "cleanup": { "schedule": "0 3 * * *", "path": "/cron/cleanup", "requestMethod": "GET" }
   },
+  "redirects": [
+    { "source": "/", "has": [{ "type": "host", "value": "ai-output-checker\\.vercel\\.app" }], "destination": "https://passorflag.com/", "permanent": true },
+    { "source": "/privacy", "has": [{ "type": "host", "value": "ai-output-checker\\.vercel\\.app" }], "destination": "https://passorflag.com/privacy", "permanent": true },
+    { "source": "/terms", "has": [{ "type": "host", "value": "ai-output-checker\\.vercel\\.app" }], "destination": "https://passorflag.com/terms", "permanent": true }
+  ],
   "headers": [
     {
       "source": "/(.*)",

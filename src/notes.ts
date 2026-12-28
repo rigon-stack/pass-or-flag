@@ -7,7 +7,9 @@ import { logOnce } from "./log.js";
 import { knownAddress, visitorOf } from "./speed.js";
 
 const POSTHOG_URL = "https://eu.i.posthog.com/i/v0/e/";
-const HOST = "ai-output-checker.vercel.app";
+const HOST = "passorflag.com";
+// Our own addresses, the old one included: coming from there isn't a visit from another site.
+const OWN_HOSTS = [HOST, "www.passorflag.com", "ai-output-checker.vercel.app"];
 // Not the label in speed.ts, so the daily code can never equal a code of the limits.
 const KEY_LABEL = "ai-output-checker visit count v1";
 export const MAX_NOTE_SIZE = "2kb";
@@ -180,7 +182,7 @@ function eventOf(note: Note, visit: string, visitor: string, req: Request, now: 
       // No profile of a person, and no place looked up from the address: that would be the one of our own server.
       $process_person_profile: false,
       $geoip_disable: true,
-      // Other projects share this PostHog project.
+      // Other projects share this PostHog project. The old name stays: the dashboard there filters on it.
       app: "ai-output-checker",
       $session_id: visit,
       $current_url: `https://${HOST}/${query && `?${query}`}`,
@@ -191,7 +193,7 @@ function eventOf(note: Note, visit: string, visitor: string, req: Request, now: 
       $os: nameIn(SYSTEMS, agent),
       ...(typeof country === "string" && /^[A-Z]{2}$/.test(country) ? { $geoip_country_code: country } : {}),
       view: note.view,
-      ...(note.name === "page_opened" ? arrivalOf(from && from !== HOST ? from : "$direct") : {}),
+      ...(note.name === "page_opened" ? arrivalOf(from && !OWN_HOSTS.includes(from) ? from : "$direct") : {}),
       ...utm,
       ...note.values,
     },

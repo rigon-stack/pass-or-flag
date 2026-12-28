@@ -26,9 +26,12 @@ let baseUrl: string;
 let gate: FakeGate;
 let logs: string[] = [];
 const allLogs: string[] = [];
-type Mail = { from: string; to: string[]; subject: string; text: string };
+type Mail = { from: string; to: string[]; subject: string; text: string; headers?: Record<string, string> };
 let mails: Mail[] = [];
-let resend: "ok" | "refuse" | "hang" | "network" = "ok";
+type Resend = "ok" | "refuse" | "hang" | "network";
+let resend: Resend = "ok";
+// What Resend does with the mails to one address, when it isn't the same as for the others.
+let resendFor: Record<string, Resend> = {};
 
 before(async () => {
   gate = await new FakeGate().start();
@@ -51,15 +54,18 @@ beforeEach(async () => {
   logs = [];
   mails = [];
   resend = "ok";
+  resendFor = {};
   mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     if (url.startsWith("http://127.0.0.1:")) return realFetch(input, init);
     assert.equal(url, "https://api.resend.com/emails");
     assert.equal((init!.headers as Record<string, string>).Authorization, `Bearer ${RESEND_KEY}`);
-    mails.push(JSON.parse(String(init!.body)));
-    if (resend === "network") throw new TypeError("fetch failed");
-    if (resend === "hang") return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
-    return new Response(resend === "ok" ? '{"id":"1"}' : `{"message":"only to ${FEEDBACK_TO}"}`, { status: resend === "ok" ? 200 : 403 });
+    const mail: Mail = JSON.parse(String(init!.body));
+    mails.push(mail);
+    const how = resendFor[mail.to[0]!] ?? resend;
+    if (how === "network") throw new TypeError(`fetch failed for ${mail.to}`);
+    if (how === "hang") return new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+    return new Response(how === "ok" ? '{"id":"1"}' : `{"message":"not to ${mail.to}"}`, { status: how === "ok" ? 200 : 403 });
   });
   await realQuery("TRUNCATE feedback, speed_limits, checks, quarantine");
   // Fixed windows: requests sent together right at the end of a minute or an hour could land in two of them.
@@ -99,23 +105,96 @@ const notified = async () => (await rowsOf("SELECT 1 FROM feedback WHERE notifie
 
 /* ---------- feedback ---------- */
 
-test("a message is saved, and the notice has only the topic", async () => {
+const answers = () => mails.filter((mail) => mail.to[0] !== FEEDBACK_TO);
+const notices = () => mails.filter((mail) => mail.to[0] === FEEDBACK_TO);
+// Both mails start together, so once the notice is marked the automatic answer would be there too.
+const settled = () => new Promise((r) => setTimeout(r, 100));
+
+test("a message is saved, the notice has only the topic, and the visitor gets exactly the fixed text", async () => {
   const answer = await feedback({ message: "  My secretmessage.\nBye  ", topic: "idea", email: "visitor@example.org" });
   assert.deepEqual([answer.status, answer.body, answer.headers.get("cache-control")], [201, { ok: true }, "no-store"]);
   assert.deepEqual(await rowsOf("SELECT topic, message, email FROM feedback"), [
     { topic: "idea", message: "My secretmessage.\nBye", email: "visitor@example.org" },
   ]);
   await eventually(async () => (await notified()) === 1);
-  assert.equal(mails.length, 1);
-  assert.deepEqual([mails[0]!.from, mails[0]!.to], ["onboarding@resend.dev", [FEEDBACK_TO]]);
-  assert.match(mails[0]!.subject, /idea/);
-  assert.ok(!/secretmessage|visitor@|198\.51/.test(JSON.stringify(mails)));
+  await eventually(async () => mails.length === 2);
+  const [notice] = notices();
+  assert.deepEqual([notice!.from, notice!.to], ["Pass or Flag <hello@passorflag.com>", [FEEDBACK_TO]]);
+  assert.match(notice!.subject, /idea/);
+  assert.ok(!/secretmessage|visitor@|198\.51/.test(JSON.stringify(notice)));
+  assert.deepEqual(answers(), [
+    {
+      from: "Pass or Flag <hello@passorflag.com>",
+      to: ["visitor@example.org"],
+      subject: "We got your message",
+      text: [
+        "Hi,",
+        "Thank you for writing to Pass or Flag. We got your message, and we read all of them. If yours needs an answer, we'll reply from this address.",
+        "You didn't write to us? Then somebody typed your email by mistake, and you can ignore this one.",
+        "Pass or Flag\nhttps://passorflag.com",
+      ].join("\n\n"),
+      headers: { "Auto-Submitted": "auto-replied" },
+    },
+  ]);
 });
 
 test("without topic and email, and with an empty email", async () => {
   assert.equal((await feedback({ message: "Hi" })).status, 201);
   assert.equal((await feedback({ message: "\u{1F600}".repeat(2000), email: "" })).status, 201);
   assert.deepEqual(await rowsOf("SELECT topic, email FROM feedback"), Array(2).fill({ topic: null, email: null }));
+  await eventually(async () => (await notified()) === 2);
+  await settled();
+  assert.deepEqual([notices().length, answers().length], [2, 0]);
+});
+
+test("the same address again, also in other letters: saved, but one automatic answer in 24 hours", async () => {
+  for (const [i, email] of ["visitor@example.org", "visitor@example.org", "Visitor@EXAMPLE.org"].entries()) {
+    assert.equal((await feedback({ message: "m", email }, `192.0.2.${i}`)).status, 201);
+  }
+  await eventually(async () => (await notified()) === 3);
+  await settled();
+  assert.equal(answers().length, 1);
+  await realQuery("UPDATE feedback SET created_at = now() - interval '23 hours 59 minutes'");
+  await feedback({ message: "m", email: "visitor@example.org" }, "192.0.2.4");
+  await settled();
+  assert.equal(answers().length, 1);
+  await realQuery("UPDATE feedback SET created_at = now() - interval '24 hours 1 minute'");
+  await feedback({ message: "m", email: "visitor@example.org" }, "192.0.2.5");
+  await eventually(async () => answers().length === 2);
+});
+
+test("the same address at the same moment: one automatic answer", async () => {
+  const sent = await Promise.all(Array.from({ length: 5 }, (_, i) => feedback({ message: "m", email: "visitor@example.org" }, `192.0.2.${i}`)));
+  assert.ok(sent.every((a) => a.status === 201));
+  await eventually(async () => (await notified()) === 5);
+  await settled();
+  assert.equal(answers().length, 1);
+});
+
+test("20 automatic answers a day for everybody together, also at the same moment; the notices' own limit doesn't stop them", async () => {
+  // Messages without an email use up the notices, but not the automatic answers.
+  await realQuery("INSERT INTO feedback (message, notified_at) SELECT 'x', now() FROM generate_series(1, 25)");
+  await realQuery("INSERT INTO feedback (message, email, notified_at) SELECT 'x', 'v' || n || '@example.org', now() FROM generate_series(1, 18) n");
+  const sent = await Promise.all(Array.from({ length: 4 }, (_, i) => feedback({ message: "m", email: `new${i}@example.org` }, `192.0.2.${i}`)));
+  assert.ok(sent.every((a) => a.status === 201));
+  await eventually(async () => answers().length === 2);
+  await settled();
+  assert.deepEqual([notices().length, answers().length], [0, 2]);
+  assert.equal((await rowsOf("SELECT 1 FROM feedback")).length, 47);
+});
+
+test("only a plain address that isn't ours gets an automatic answer; the message is saved all the same", async () => {
+  const no = ["Text<a@b.com>", "<a@b.com>", "a,b@c.com", '"Text"@b.com', "a@[192.168.1.1]", "a@192.168.1.1", "a@-b.com", "a..b@c.com", ".a@b.com", "a@b..com", "a@b.com,c", "a@b.com>", "me@passorflag.com", "me@PassOrFlag.com", "me@mail.passorflag.com"];
+  for (const [i, email] of no.entries()) assert.equal((await feedback({ message: "m", email }, `192.0.2.${i}`)).status, 201, email);
+  await eventually(async () => (await notified()) === no.length);
+  await settled();
+  assert.deepEqual(answers(), []);
+  assert.deepEqual((await rowsOf("SELECT email FROM feedback ORDER BY id")).map((r) => r.email), no);
+  await realQuery("TRUNCATE feedback");
+  const yes = ["First.Last+tag@mail.example.co.uk", "a_b-c@xn--bcher-kva.example", "me@notpassorflag.com"];
+  for (const [i, email] of yes.entries()) await feedback({ message: "m", email }, `198.18.0.${i}`);
+  await eventually(async () => answers().length === yes.length);
+  assert.deepEqual(answers().map((mail) => mail.to[0]).sort(), [...yes].sort());
 });
 
 test("bad input: 400 or 413, names the field, saves and counts nothing", async () => {
@@ -211,6 +290,34 @@ test("the notice is refused, hangs, can't be sent or has no key: the message is 
   assert.equal(logs.filter((line) => line.includes("No notices are sent")).length, 1);
   assert.equal((await rowsOf("SELECT 1 FROM feedback")).length, 5);
   assert.equal(await notified(), 0);
+});
+
+// After the test above: the line about missing settings is logged only once.
+test("the notice and the automatic answer don't need each other", async () => {
+  delete process.env.FEEDBACK_TO;
+  assert.equal((await feedback({ message: "m", email: "visitor@example.org" }, "192.0.2.1")).status, 201);
+  await eventually(async () => answers().length === 1);
+  process.env.FEEDBACK_TO = FEEDBACK_TO;
+  for (const [i, how] of (["refuse", "hang", "network"] as const).entries()) {
+    const email = `visitor${i}@example.org`;
+    resendFor = { [email]: how };
+    mails = [];
+    assert.equal((await feedback({ message: "m", email }, `192.0.2.${i + 2}`)).status, 201);
+    await eventually(async () => (await notified()) === i + 1);
+    await eventually(async () => logs.filter((line) => line.includes("an automatic answer")).length === i + 1);
+    assert.deepEqual([notices().length, answers().length], [1, 1]);
+  }
+  assert.deepEqual(logs.filter((line) => line.includes("Resend")), [
+    "Resend refused an automatic answer (403).",
+    "Resend didn't take an automatic answer: timeout.",
+    "Resend didn't take an automatic answer: network error.",
+  ]);
+  resendFor = { [FEEDBACK_TO]: "refuse" };
+  mails = [];
+  await feedback({ message: "m", email: "last@example.org" }, "192.0.2.9");
+  await eventually(async () => logs.includes("Resend refused a notice (403)."));
+  await eventually(async () => answers().length === 1);
+  assert.equal((await rowsOf("SELECT 1 FROM feedback")).length, 5);
 });
 
 test("saving fails: 500, nothing is sent or counted, and the log has only the message and the code", async () => {
@@ -328,7 +435,7 @@ test("cleanup: a notice that can't be sent stays waiting for the next run", asyn
 
 test("no message, email, key or secret was logged by any test above", () => {
   const all = allLogs.join("\n");
-  for (const secret of ["secretmessage", "visitor@example.org", RESEND_KEY, CRON_SECRET, FEEDBACK_TO, "198.51.100"]) {
+  for (const secret of ["secretmessage", "visitor@example.org", "@example.org", RESEND_KEY, CRON_SECRET, FEEDBACK_TO, "198.51.100"]) {
     assert.ok(!all.includes(secret), secret);
   }
 });

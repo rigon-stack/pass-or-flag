@@ -19,6 +19,9 @@ export const MESSAGES_PER_HOUR = 3;
 export const MESSAGES_PER_DAY = 200;
 // After this many messages in a day no more single notices are sent; the daily cleanup sends one for the rest.
 export const NOTICES_PER_DAY = 20;
+// Automatic answers to visitors, for everybody together. Our Resend plan stops at 100 emails a day, and our own answers
+// to people go out through the same account.
+export const AUTOMATIC_ANSWERS_PER_DAY = 20;
 
 export type CheckRequest = { text: string; rules: string[] };
 // saveText false: the text, the words and the reasons are never written to the database.
@@ -91,6 +94,14 @@ export type Feedback = { message: string; topic: FeedbackTopic | null; email: st
 
 // Just enough to catch a typing mistake. Only used after the length check.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Whether an automatic answer may go to this address. EMAIL above also lets through things like Some-Text<a@b.com>, where
+// a stranger would read that text, so this one takes only a plain address. Never one of our own, so we can't write to
+// ourselves in a circle.
+const HOST_LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const PLAIN_EMAIL = new RegExp(`^[a-z0-9_%+-]+(?:\\.[a-z0-9_%+-]+)*@(?:${HOST_LABEL}\\.)+[a-z](?:[a-z0-9-]*[a-z0-9])$`, "i");
+const OUR_EMAIL = /[@.]passorflag\.com$/i;
+export const canBeAnswered = (email: string): boolean => PLAIN_EMAIL.test(email) && !OUR_EMAIL.test(email);
 
 // POST /web/feedback. The message is trimmed; the email is not, so a line break at its end is refused too.
 export function validateFeedback(body: unknown): { ok: true; value: Feedback } | { ok: false; error: ValidationError } {
