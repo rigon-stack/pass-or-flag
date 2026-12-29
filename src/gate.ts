@@ -1,7 +1,9 @@
-// The only file that talks to the gate, the small program on our own server (see gate/README.md).
+// The only file that talks to the gate, the small program on our own server (see gate/README.md). How a connection to
+// it is made is in src/gate-connection.ts.
 // Nothing the gate sends is passed on: every answer is read field by field, checked, and rebuilt as our own object.
 // Anything unexpected counts as a gate error. The secret, the gate's address and the checked text are never logged.
 import { cleanReason, type BrokenRule } from "./checker.js";
+import { send } from "./gate-connection.js";
 import { charCount, MAX_TEXT_CHARS } from "./limits.js";
 import { logOnce } from "./log.js";
 import { findWords } from "./words.js";
@@ -58,21 +60,32 @@ type Reply = { ok: true; status: number; body: unknown } | { ok: false };
 async function request(path: string, method: string, timeoutMs: number, body?: unknown, signal?: AbortSignal): Promise<Reply> {
   const config = settings();
   if (!config) return { ok: false };
-  const signals = [AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])];
+  // Covers everything: looking up the address, connecting, the request, and reading the answer.
+  const timeout = AbortSignal.timeout(timeoutMs);
   try {
-    const response = await fetch(new URL(path, config.base), {
+    const answer = await send(new URL(path, config.base), {
       method,
       headers: {
         Authorization: `Bearer ${config.secret}`,
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      // A redirect could send the secret somewhere else.
-      redirect: "error",
-      signal: AbortSignal.any(signals),
+      signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
-    const text = await response.text();
-    if (response.status === 401) {
+    const status = answer.statusCode ?? 0;
+    // Never followed: a redirect could send the secret somewhere else.
+    if (status >= 300 && status < 400) {
+      answer.destroy();
+      console.error(`The gate answered ${method} ${pathName(path)} with a redirect (${status}); counted as a gate error.`);
+      return { ok: false };
+    }
+    let text = "";
+    answer.setEncoding("utf8");
+    for await (const chunk of answer) {
+      text += chunk;
+      if (text.length > MAX_ANSWER_CHARS) break; // leaving the loop closes the connection
+    }
+    if (status === 401) {
       // Our mistake, not the server's: GATE_SECRET here doesn't match the one on the server.
       console.error("The gate refused our secret (401). GATE_SECRET doesn't match the server's; treating it as down.");
       return { ok: false };
@@ -82,14 +95,14 @@ async function request(path: string, method: string, timeoutMs: number, body?: u
       return { ok: false };
     }
     try {
-      return { ok: true, status: response.status, body: JSON.parse(text) };
+      return { ok: true, status, body: JSON.parse(text) };
     } catch {
-      console.error(`The gate's answer to ${method} ${pathName(path)} wasn't JSON (${response.status}); counted as a gate error.`);
+      console.error(`The gate's answer to ${method} ${pathName(path)} wasn't JSON (${status}); counted as a gate error.`);
       return { ok: false };
     }
   } catch (err) {
-    // Only the kind of error: a fetch error's message or cause can name the gate's address.
-    if (!signal?.aborted) console.warn(`The gate didn't answer ${method} ${pathName(path)}: ${errorKind(err)}`);
+    // Only the kind of error: its message can name the gate's address.
+    if (!signal?.aborted) console.warn(`The gate didn't answer ${method} ${pathName(path)}: ${timeout.aborted ? "timeout" : errorKind(err)}`);
     return { ok: false };
   }
 }
@@ -98,9 +111,8 @@ async function request(path: string, method: string, timeoutMs: number, body?: u
 const pathName = (path: string) => path.replace(/[0-9a-f-]{36}/i, ":id");
 
 function errorKind(err: unknown): string {
-  const { name, cause } = (err ?? {}) as { name?: string; cause?: { code?: unknown } };
-  if (name === "TimeoutError" || name === "AbortError") return "timeout";
-  return typeof cause?.code === "string" && /^[A-Z_]+$/.test(cause.code) ? cause.code : "network error";
+  const { code } = (err ?? {}) as { code?: unknown };
+  return typeof code === "string" && /^[A-Z_]+$/.test(code) ? code : "network error";
 }
 
 // The gate's own error code, if the body is { error: "..." }. It is logged, so only something that looks like a code.

@@ -3,9 +3,10 @@ import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { Socket, type AddressInfo } from "node:net";
 import { app } from "../src/app.js";
 import { pool } from "../src/db.js";
+import { race } from "../src/gate-connection.js";
 import { createCheck, readCheck, readGateCheck, serverStatus } from "../src/gate.js";
 import { FakeGate, GATE_SECRET, MODELS, view, type Raw } from "./fake-gate.js";
 
@@ -155,10 +156,16 @@ test("a new check that the gate describes wrongly is dropped on the gate and cou
 /* ---------- 12. missing or bad settings ---------- */
 
 test("missing or bad GATE_URL or GATE_SECRET: down, without a request, logged once without the value", async () => {
-  let requests = 0;
-  mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
-    requests++;
-    return realFetch(input, init);
+  // Counts every connection the app starts and every look at a host's addresses, wherever they lead.
+  let attempts = 0;
+  const realConnect = Socket.prototype.connect;
+  mock.method(Socket.prototype, "connect", function (this: Socket, ...args: Parameters<typeof realConnect>) {
+    attempts++;
+    return realConnect.apply(this, args);
+  });
+  mock.method(race, "targets", async () => {
+    attempts++;
+    return [];
   });
   const bad: [string | undefined, string | undefined][] = [
     [undefined, GATE_SECRET],
@@ -177,13 +184,22 @@ test("missing or bad GATE_URL or GATE_SECRET: down, without a request, logged on
     else process.env.GATE_SECRET = secret;
     for (let i = 0; i < 3; i++) assert.deepEqual(await serverStatus(), { kind: "down" }, String(url));
   }
-  assert.equal(requests, 0);
+  assert.equal(attempts, 0);
+  assert.equal(gate.connections.length, 0);
   // One line per kind of problem, however often it is asked.
   assert.equal(errors.length, new Set(errors).size);
   assert.ok(errors.length >= 4);
   for (const line of errors) {
     assert.ok(!line.includes("example") && !line.includes("password") && !line.includes(GATE_SECRET), line);
   }
+  // Good settings are counted, so the 0 above means something. createCheck never uses an open connection again.
+  process.env.GATE_SECRET = GATE_SECRET;
+  process.env.GATE_URL = gate.url;
+  assert.equal((await createCheck(TEXT, RULES, "visitor1")).kind, "created");
+  assert.equal(attempts, 1);
+  process.env.GATE_URL = "https://gate.example.ts.net";
+  assert.deepEqual(await serverStatus(), { kind: "down" });
+  assert.equal(attempts, 2);
 });
 
 test("without GATE_URL the app runs: status says down and OpenRouter can check", async () => {
