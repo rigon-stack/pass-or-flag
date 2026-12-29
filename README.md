@@ -17,7 +17,7 @@ Try it: https://passorflag.com/?utm_source=github (no key needed)
 - A checked text and its rules go to our own server, where they live in memory only while the check runs and for a few minutes after; the gate never writes them to disk or to its log.
 - They go to OpenRouter only when the caller asks for the backup: `provider: "openrouter"` on the web, `allow_backup: true` on the API.
 - The page promises that OpenRouter "doesn't train on your text". That depends on the OpenRouter account's privacy settings: all data training is off there, and it must stay off.
-- Every text, its rules and the result are saved in our database, whichever server checked it, unless the caller sends `save_text: false`. See [What is saved, and for how long](#what-is-saved-and-for-how-long).
+- Every text, its rules and the result are saved in our database, whichever server checked it, unless the caller sends `save_text: false`. See [What is saved, and for how long](#what-is-saved-and-for-how-long). A [test of rules](#test-your-rules) is different: its texts, rules and results are never saved.
 - The visitor's IP address is never stored. The limits store an HMAC of it (see [Speed limit](#speed-limit)), and the visit count sends PostHog another one that changes every day.
 - Visits are counted through our own server, without PostHog's script and without cookies. A note never has a text, a rule or a reason (see [Counting visits](#counting-visits)).
 - The app and the gate never log a text, its rules, the words or the reasons, a feedback message, an email, a secret or the gate's address. Of a database error only the message and the code are logged. OpenRouter's replies are never logged either.
@@ -155,6 +155,58 @@ The visitor leaves: our server drops the check, and a row without an answer yet 
 
 Own checks still `pending` after 10 minutes (the visitor closed the page before pass or flag) are set to `'left'` too.
 
+### Test your rules
+
+You write rules and add up to 10 texts where you already know the right answer; all of them are checked, so you can see where our answer differs from yours. These are the server's routes. **The web page and its CLI don't use them yet.** Your own "should pass" or "should flag" is never sent: the page compares.
+
+- Only on our own server. A test never goes to OpenRouter, and there is no option for it.
+- Only pass or flag and which rules were broken: no words and no reasons.
+- Every normal check goes first. Somebody who checks one text waits at most for the one text of a test that is being checked at that moment.
+
+The routes need no key. Every answer has `Cache-Control: no-store`, and none has `checksLeft`, `limit` and `resetsAt` (only `429 too_many_tests` has a `limit`, the hourly one).
+
+#### `POST /web/tests`
+
+Body `{ "texts": ["..."], "rules": ["..."] }`. `202` with the test:
+
+```json
+{ "id": "uuid", "state": "waiting", "place": 1, "waitSeconds": 40, "secondsLeft": 64, "total": 6, "results": [], "error": null }
+```
+
+| Limit | |
+|---|---|
+| Texts in one test | 1 to 10 |
+| Each text | Not empty, at most 500 characters (code points) |
+| Rules | 1 to 8, at most 500 characters each, as for a check |
+| Tests at the same time, per visitor | 1 |
+| Tests per hour, per visitor | 10, fixed hours, counted separately from the [speed limit](#speed-limit): neither uses up the other |
+
+| Answer | When |
+|---|---|
+| `400 invalid_input`, `413 input_too_large` | As for a check; `message` names the place, like `texts[3]` |
+| `429 too_many_tests` | 10 tests in this hour. With `message`, `retryAfterSeconds`, `limit` and `Retry-After` |
+| `429 test_running` | The visitor's last test isn't finished. With `message` |
+| `503 busy` | The line for tests is too long. With `waitSeconds` and `Retry-After` |
+| `503 server_down` | Our server is down, or its gate is too old to know tests |
+
+Only a test that really starts counts toward the 10 an hour.
+
+#### `GET /web/tests/:id`
+
+Where the test is: `200` with the same shape.
+
+- `state` is `waiting`, `running`, `done` or `failed`. `results` has the finished texts in the order they were sent, like `{ "result": "flag", "broken": [0] }`, also while the rest is still running.
+- While `waiting`: `place` counts tests only (1 is the next), and `waitSeconds` is everything in front of it, normal checks too. `secondsLeft` is the expected time until the test is done, 0 once it has ended.
+- `error`, only with `failed`: `too_long`, `server_stopped` or `model_error`, with the results so far. For a test our server no longer knows: `server_stopped` if it was still running, `test_expired` if it had ended (the results are gone), or `left`.
+- A test nobody reads for 30 s is dropped, and one older than 10 minutes fails with `too_long`.
+- `404 unknown_test` for an unknown id or one that isn't a UUID. `503 server_unreachable` if this one read got no usable answer; try again.
+
+#### `DELETE /web/tests/:id`
+
+The visitor leaves: our server stops the test, also in the middle of a text. `200` with `{ "id", "left": true }`.
+
+**What is saved:** one row per test in `rule_tests` with its id, when it began and ended, how many texts and rules it had, and whether it is `running`, `done`, `failed` or `left`. **Never a text, a rule, a result or anything about the visitor**, and tests aren't counted in `checks`. The hourly limit keeps the same kind of address fingerprint as the speed limit. Rows still `running` after 15 minutes become `left`, and rows older than 90 days are deleted.
+
 ### `GET /web/status`
 
 No key needed. Returns `{ "checksLeft", "limit", "resetsAt", "server", "waitSeconds" }`, with `Cache-Control: no-store`. `server` is our own server: `"up"`, `"busy"` or `"down"`, and `waitSeconds` is its wait (`null` when down). Asking our server can't make this route fail: any problem is `"down"`. It never calls a model and writes nothing.
@@ -189,7 +241,7 @@ No key needed. One note about a visit, from the main page (see [Counting visits]
 
 Called once a day by Vercel (`schedules` in `vercel.json`; on the free plan it starts within 15 minutes after 03:00 UTC) with `Authorization: Bearer <CRON_SECRET>`. Without the right secret, or when `CRON_SECRET` isn't set or is shorter than 16 characters: `401`, and nothing happens.
 
-- Deletes whole rows older than 90 days from `checks`, `quarantine` and `feedback`, in batches of 1,000. After 200 s it stops, and the next run does the rest. It also deletes old speed-limit windows.
+- Deletes whole rows older than 90 days from `checks`, `quarantine`, `feedback` and `rule_tests`, in batches of 1,000. After 200 s it stops, and the next run does the rest. It also deletes old speed-limit windows.
 - Sends one notice for all messages still without one, and one if the database is bigger than 700 MB (Neon's free plan ends at 1 GB). Two runs at the same moment never send the same notice twice.
 - One part failing doesn't stop the others, but then the answer is `500`. It answers and logs only numbers.
 
@@ -211,10 +263,11 @@ Any other route returns a JSON 404.
 | Time, status, model names, where it ran, and whose API key it was (for the web page: its shared row) | Yes | Yes |
 
 - The database itself refuses a row that isn't saved but has a text, words or reasons (migration 008).
-- Text pasted into a rule is kept, because rules are kept.
+- Text pasted into a rule is kept, because rules are kept. The rules of a [test](#test-your-rules) are not.
+- A [test of rules](#test-your-rules) saves no text, rule or result, only how many there were.
 - Our own server has the text in memory while the check runs and for a few minutes after, also with `save_text: false`.
 - **OpenRouter:** a backup check still sends the text there, also with `save_text: false`, and its free models may keep it.
-- **Deleted after 90 days:** texts, rules, results and feedback. The cleanup runs once a day, so it can take a day longer, and Neon's free plan can restore deleted data for another 6 hours.
+- **Deleted after 90 days:** texts, rules, results, feedback and the rows about tests. The cleanup runs once a day, so it can take a day longer, and Neon's free plan can restore deleted data for another 6 hours.
 - **The IP address is never saved**, but a keyed fingerprint of it is, for the limits. It normally goes after about 2 hours, at the latest with the daily cleanup.
 
 ## Counting visits
@@ -276,7 +329,7 @@ At most **5 checks a minute**: per visitor on the web routes, per person (key na
 
 - Only starting a check counts. Reading, explaining again and leaving don't. A check our server turns away as busy or down has still used one.
 - Over the limit: `429 too_many_checks` with `Retry-After` and `retryAfterSeconds`.
-- Counted in one SQL statement (insert, or add one only while the count is under 5), so several copies of the app on Vercel can't let more through. The same statement deletes windows older than two hours, so it never touches an hour that is still running (feedback counts in hours).
+- Counted in one SQL statement (insert, or add one only while the count is under 5), so several copies of the app on Vercel can't let more through. The same statement deletes windows older than two hours, so it never touches an hour that is still running (feedback and tests count in hours).
 - The visitor is the IP address: on Vercel from `x-forwarded-for`, which Vercel sets itself and a visitor can't fake; everywhere else the socket's address, and such headers are ignored. For IPv6 the /64 counts as one visitor.
 - The address is never stored: only an HMAC-SHA256 of it, with a key derived from `GATE_SECRET` and a fixed label. Without `GATE_SECRET` each copy of the app makes a random key at start, so the limit is per copy (our server is down then anyway).
 
@@ -306,7 +359,7 @@ npm install
 cp .env.example .env      # set the password and OPENROUTER_API_KEY
 docker compose up -d      # Postgres 16
 npm run db:check
-npm run migrate           # migrations 001–008
+npm run migrate           # migrations 001–009
 npm run create-key -- "Anna"
 npm run dev               # http://localhost:3000
 ```

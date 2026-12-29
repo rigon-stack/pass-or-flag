@@ -29,6 +29,11 @@ export function view(id: string, fields: View = {}): View {
   };
 }
 
+// The gate's view of a test of rules, the same way.
+export function testView(id: string, total: number, fields: View = {}): View {
+  return { id, state: "waiting", place: 1, waitSeconds: 3, secondsLeft: 9, total, results: [], error: null, models: MODELS, ...fields };
+}
+
 export class FakeGate {
   server!: Server;
   url = "";
@@ -44,6 +49,11 @@ export class FakeGate {
   createAnswer: Raw | null = null;
   // Answers POST /jobs/:id/explain with this instead (too_many_open).
   explainAnswer: Raw | null = null;
+  // The same for tests of rules.
+  tests = new Map<string, View[]>();
+  nextTestSteps: View[] = [];
+  // Answers POST /tests with this instead (busy, test_running, an old gate, nonsense).
+  createTestAnswer: Raw | null = null;
   // Answers the next requests with these instead, in order, whatever they are.
   interrupt: Raw[] = [];
 
@@ -67,6 +77,9 @@ export class FakeGate {
     this.afterExplain = [];
     this.createAnswer = null;
     this.explainAnswer = null;
+    this.tests.clear();
+    this.nextTestSteps = [];
+    this.createTestAnswer = null;
     this.interrupt = [];
   }
 
@@ -78,6 +91,12 @@ export class FakeGate {
   // The gate forgot the check, as after a restart.
   forget(id: string): void {
     this.jobs.delete(id);
+  }
+
+  // Sets what a test answers from now on. total is the number of texts it was started with.
+  setTest(id: string, ...steps: View[]): void {
+    const total = this.tests.get(id)![0]!.total as number;
+    this.tests.set(id, steps.map((fields) => testView(id, total, fields)));
   }
 
   count(method: string, prefix: string): number {
@@ -111,6 +130,7 @@ export class FakeGate {
       this.set(newId, ...steps);
       return { status: 202, body: this.jobs.get(newId)![0] };
     }
+    if (first === "tests") return this.answerTest(method, id, body);
     const steps = id ? this.jobs.get(id) : undefined;
     if (!steps) return { status: 404, body: { error: "unknown_job" } };
     if (method === "GET" && !last) return { status: 200, body: steps.length > 1 ? steps.shift() : steps[0] };
@@ -125,6 +145,26 @@ export class FakeGate {
       const explaining = { ...current, state: "explaining", error: null };
       steps.splice(0, steps.length, explaining, ...this.afterExplain.map((fields) => view(id!, fields)));
       return { status: 202, body: explaining };
+    }
+    return { status: 404, body: { error: "not_found" } };
+  }
+
+  // Unlike the real gate it accepts any number of tests per visitor, so the app's own limits can be tested.
+  private answerTest(method: string, id: string | undefined, body: unknown): Raw {
+    if (method === "POST" && !id) {
+      if (this.createTestAnswer) return this.createTestAnswer;
+      const newId = randomUUID();
+      const total = (body as { texts: string[] }).texts.length;
+      const steps = this.nextTestSteps.length ? this.nextTestSteps : [{}];
+      this.tests.set(newId, steps.map((fields) => testView(newId, total, fields)));
+      return { status: 202, body: this.tests.get(newId)![0] };
+    }
+    const steps = id ? this.tests.get(id) : undefined;
+    if (!steps) return { status: 404, body: { error: "unknown_test" } };
+    if (method === "GET") return { status: 200, body: steps.length > 1 ? steps.shift() : steps[0] };
+    if (method === "DELETE") {
+      this.tests.delete(id!);
+      return { status: 200, body: { ok: true } };
     }
     return { status: 404, body: { error: "not_found" } };
   }

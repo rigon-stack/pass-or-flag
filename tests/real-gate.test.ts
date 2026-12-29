@@ -87,6 +87,24 @@ async function until(id: string, state: string): Promise<Body> {
   throw new Error(`never ${state}`);
 }
 
+test("a test of rules the whole way: 10 texts from POST to done, and nothing of them saved or logged", async () => {
+  const texts = Array.from({ length: 10 }, (_, i) => `Wholeway text ${i} 😀`);
+  const made = await call("POST", "/web/tests", { texts, rules: ["no wholewayrule", "be nice"] });
+  assert.equal(made.status, 202);
+  assert.equal(made.body.total, 10);
+  let read = made.body;
+  for (let i = 0; i < 300 && read.state !== "done"; i++) {
+    await new Promise((r) => setTimeout(r, 10));
+    read = (await call("GET", `/web/tests/${made.body.id}`)).body;
+  }
+  assert.equal(read.state, "done");
+  assert.deepEqual(read.results, Array(10).fill({ result: "flag", broken: [0, 1] }));
+  const rows = await pool.query("SELECT text_count, rule_count, status, ended_at IS NOT NULL AS ended FROM rule_tests");
+  assert.deepEqual(rows.rows, [{ text_count: 10, rule_count: 2, status: "done", ended: true }]);
+  const seen = `${await everything(pool)}\n${logs.join("\n")}\n${gate.out}`;
+  assert.ok(!/wholeway/i.test(seen), "a text or a rule was saved or logged");
+});
+
 test("partial, explained again, done, saved and not saved", async () => {
   for (const save_text of [true, false]) {
     const word = `Marker${save_text}Word`;

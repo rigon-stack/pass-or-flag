@@ -11,6 +11,12 @@ export const MAX_BODY_SIZE = "100kb";
 // only so the tests that are about something else can raise it.
 export const speedLimit = { perMinute: 5 };
 
+// "Test your rules": a test is up to 10 texts, each shorter than a check's, with the same rules. They match the gate's.
+export const MAX_TEST_TEXTS = 10;
+export const MAX_TEST_TEXT_CHARS = 500;
+// Tests one visitor may start in one fixed hour. An object for the same reason as speedLimit.
+export const testLimit = { perHour: 10 };
+
 // Feedback from the web page. Hours and days are UTC, like the daily limits.
 export const MAX_MESSAGE_CHARS = 2_000;
 export const MAX_EMAIL_CHARS = 254;
@@ -66,27 +72,67 @@ export function validateCheckRequest(body: unknown): { ok: true; value: CheckReq
   if (text.trim() === "") return { ok: false, error: invalid("text must not be empty") };
   if (UNSTORABLE.test(text)) return { ok: false, error: unstorable("text") };
 
-  if (rules === undefined) return { ok: false, error: invalid("rules is required") };
-  if (!Array.isArray(rules)) return { ok: false, error: invalid("rules must be an array of strings") };
-  if (rules.length < MIN_RULES) return { ok: false, error: invalid(`rules must contain at least ${MIN_RULES} rule`) };
-  for (const [i, rule] of rules.entries()) {
-    if (typeof rule !== "string") return { ok: false, error: invalid(`rules[${i}] must be a string`) };
-    if (rule.trim() === "") return { ok: false, error: invalid(`rules[${i}] must not be empty`) };
-    if (UNSTORABLE.test(rule)) return { ok: false, error: unstorable(`rules[${i}]`) };
-  }
+  const shape = rulesShape(rules);
+  if (shape) return { ok: false, error: shape };
 
   if (charCount(text) > MAX_TEXT_CHARS) {
     return { ok: false, error: tooLarge(`text must be at most ${MAX_TEXT_CHARS} characters`) };
   }
-  if (rules.length > MAX_RULES) {
-    return { ok: false, error: tooLarge(`rules must contain at most ${MAX_RULES} rules`) };
+  const size = rulesSize(rules as string[]);
+  if (size) return { ok: false, error: size };
+  return { ok: true, value: { text, rules: rules as string[] } };
+}
+
+// What is wrong with the rules, or null. The shape (400) is checked before the size (413), with the text's in between.
+function rulesShape(rules: unknown): ValidationError | null {
+  if (rules === undefined) return invalid("rules is required");
+  if (!Array.isArray(rules)) return invalid("rules must be an array of strings");
+  if (rules.length < MIN_RULES) return invalid(`rules must contain at least ${MIN_RULES} rule`);
+  for (const [i, rule] of rules.entries()) {
+    if (typeof rule !== "string") return invalid(`rules[${i}] must be a string`);
+    if (rule.trim() === "") return invalid(`rules[${i}] must not be empty`);
+    if (UNSTORABLE.test(rule)) return unstorable(`rules[${i}]`);
   }
-  for (const [i, rule] of (rules as string[]).entries()) {
-    if (charCount(rule) > MAX_RULE_CHARS) {
-      return { ok: false, error: tooLarge(`rules[${i}] must be at most ${MAX_RULE_CHARS} characters`) };
+  return null;
+}
+
+function rulesSize(rules: string[]): ValidationError | null {
+  if (rules.length > MAX_RULES) return tooLarge(`rules must contain at most ${MAX_RULES} rules`);
+  for (const [i, rule] of rules.entries()) {
+    if (charCount(rule) > MAX_RULE_CHARS) return tooLarge(`rules[${i}] must be at most ${MAX_RULE_CHARS} characters`);
+  }
+  return null;
+}
+
+export type RuleTestRequest = { texts: string[]; rules: string[] };
+
+// POST /web/tests. Like a check, with a list of shorter texts.
+export function validateRuleTest(body: unknown): { ok: true; value: RuleTestRequest } | { ok: false; error: ValidationError } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: invalid("body must be a JSON object with texts and rules") };
+  }
+  const { texts, rules } = body as Record<string, unknown>;
+
+  if (texts === undefined) return { ok: false, error: invalid("texts is required") };
+  if (!Array.isArray(texts)) return { ok: false, error: invalid("texts must be an array of strings") };
+  if (texts.length === 0) return { ok: false, error: invalid("texts must contain at least 1 text") };
+  for (const [i, text] of texts.entries()) {
+    if (typeof text !== "string") return { ok: false, error: invalid(`texts[${i}] must be a string`) };
+    if (text.trim() === "") return { ok: false, error: invalid(`texts[${i}] must not be empty`) };
+    if (UNSTORABLE.test(text)) return { ok: false, error: unstorable(`texts[${i}]`) };
+  }
+  const shape = rulesShape(rules);
+  if (shape) return { ok: false, error: shape };
+
+  if (texts.length > MAX_TEST_TEXTS) return { ok: false, error: tooLarge(`texts must contain at most ${MAX_TEST_TEXTS} texts`) };
+  for (const [i, text] of (texts as string[]).entries()) {
+    if (charCount(text) > MAX_TEST_TEXT_CHARS) {
+      return { ok: false, error: tooLarge(`texts[${i}] must be at most ${MAX_TEST_TEXT_CHARS} characters`) };
     }
   }
-  return { ok: true, value: { text, rules: rules as string[] } };
+  const size = rulesSize(rules as string[]);
+  if (size) return { ok: false, error: size };
+  return { ok: true, value: { texts: texts as string[], rules: rules as string[] } };
 }
 
 export type FeedbackTopic = (typeof FEEDBACK_TOPICS)[number];

@@ -7,6 +7,9 @@
 //   GET    /jobs/:id          where the check is: waiting, deciding, explaining, done, partial or failed
 //   POST   /jobs/:id/explain  try again for the words and the reasons only
 //   DELETE /jobs/:id          leave the line, or forget a finished check
+//   POST   /tests             {texts, rules, visitor} -> a test of up to 10 texts, pass or flag only
+//   GET    /tests/:id         where the test is, with the results so far
+//   DELETE /tests/:id         stop and forget it, also in the middle of a text
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 
@@ -43,6 +46,13 @@ const ABANDONED_MS = num("ABANDONED_MS", 30_000);
 // How long a finished check can still be read.
 const KEEP_MS = num("KEEP_MS", 5 * 60_000);
 const PING_MS = num("PING_MS", 20_000);
+// Tests have a line of their own, behind every normal check.
+const MAX_TEST_TEXTS = 10;
+const MAX_TEST_TEXT = 500;
+// A new test is turned away when it would wait longer than this; one full test takes about 2.5 minutes.
+const MAX_TEST_WAIT_S = num("MAX_TEST_WAIT_SECONDS", 180);
+// A test ends after this long in all, so many normal checks can't keep one alive for ever.
+const MAX_TEST_MS = num("MAX_TEST_MS", 10 * 60_000);
 
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 
@@ -267,6 +277,9 @@ async function ping() {
 const jobs = new Map();
 const line = []; // waiting for pass or flag
 const toExplain = []; // pass or flag is there, waiting for the words and reasons
+const tests = new Map();
+const testLine = []; // unfinished tests, first come, first served; only the one at the front can have begun
+// What d3 works on: a check, or one text of a test (that one has .test).
 let deciding = null;
 let explaining = null;
 // Real time divided by expected time, learned from the last checks, so the time we show follows the real server.
@@ -279,12 +292,34 @@ const learn = (step, ms, expected) => {
 const decideSeconds = (job) => job.rules.length * (1.2 + (1.4 * job.text.length) / 1000);
 const explainSeconds = (job) => 7 + (5 * job.text.length) / 1000 + (job.broken?.length ?? 1);
 
+// Seconds until d3 is done with what it has now.
+const busySeconds = () => (deciding ? Math.max(1, decideSeconds(deciding) * pace.decide - (Date.now() - deciding.stepAt) / 1000) : 0);
+
 // Seconds until `count` checks from the front of the line, and the one running now, are done.
 function waitSeconds(count = line.length) {
-  let total = 0;
-  if (deciding) total += Math.max(1, decideSeconds(deciding) * pace.decide - (Date.now() - deciding.stepAt) / 1000);
+  let total = busySeconds();
   for (const job of line.slice(0, count)) total += decideSeconds(job) * pace.decide;
   return Math.ceil(total);
+}
+
+// Seconds for the texts of a test that d3 hasn't begun.
+function textsSeconds(test) {
+  const from = test.results.length + (deciding?.test === test ? 1 : 0);
+  return test.texts.slice(from).reduce((total, text) => total + decideSeconds({ text, rules: test.rules }) * pace.decide, 0);
+}
+
+// What is in front of a test (every normal check, what d3 has now and the tests before it), and what it still needs
+// itself. Without a test: what a new one would wait behind.
+function testSeconds(test) {
+  const current = busySeconds();
+  const isOwn = Boolean(test) && deciding?.test === test;
+  let before = isOwn ? 0 : current;
+  for (const job of line) before += decideSeconds(job) * pace.decide;
+  for (const other of testLine) {
+    if (other === test) break;
+    before += textsSeconds(other);
+  }
+  return { before, own: test ? textsSeconds(test) + (isOwn ? current : 0) : 0 };
 }
 
 // Seconds this unfinished check still needs from the model it is waiting for or running on: d3 before pass or flag, gemma
@@ -357,9 +392,49 @@ async function runExplain(job) {
   pump();
 }
 
-// d3 and gemma each do one check at a time, side by side.
+/* ---------- tests ---------- */
+// The state is done, failed or left. The texts and rules are dropped at once; only the results stay to be read.
+function finishTest(test, state, error) {
+  Object.assign(test, { state, error: error ?? null, endedAt: Date.now(), texts: [], rules: [] });
+  testLine.splice(testLine.indexOf(test), 1);
+  // A text of it may be on d3 right now: that request is stopped and its answer thrown away.
+  if (deciding?.test === test) deciding.stop.abort();
+  const seconds = (from) => (from ? (test.endedAt - from) / 1000 : 0).toFixed(1);
+  log(`test ${test.id.slice(0, 8)} ${state}${error ? ` (${error})` : ""}, ${test.total} texts, ${test.ruleCount} rules, ${test.chars} chars, ${seconds(test.startedAt)} s running, ${seconds(test.createdAt)} s since sent`);
+}
+
+function removeTest(test) {
+  if (!test.endedAt) finishTest(test, "left");
+  tests.delete(test.id);
+}
+
+// One text of the test at the front. Pass or flag only, so gemma is never asked.
+async function runText(test) {
+  const item = { test, text: test.texts[test.results.length], rules: test.rules };
+  deciding = item;
+  test.state = "running";
+  test.startedAt ||= Date.now();
+  const { ok, value, code } = await step(item, "decide", (signal) => decide(item.text, item.rules, signal), decideSeconds(item));
+  deciding = null;
+  // Deleted or dropped while d3 was working: whatever came back doesn't count.
+  if (!test.endedAt) {
+    if (ok) {
+      test.results.push({ result: value.length ? "flag" : "pass", broken: value });
+      test.retried = false;
+      if (test.results.length === test.total) finishTest(test, "done");
+    } else if (code === "model_error" && !test.retried) {
+      test.retried = true; // one more try for this text, after any normal check
+    } else finishTest(test, "failed", code);
+  }
+  pump();
+}
+
+// d3 and gemma each do one thing at a time, side by side. A normal check always goes before the next text of a test.
 function pump() {
-  if (!deciding && line.length && !warming) runDecide(line.shift());
+  if (!deciding && !warming) {
+    if (line.length) runDecide(line.shift());
+    else if (testLine.length) runText(testLine[0]);
+  }
   if (!explaining && toExplain.length && !warming) runExplain(toExplain.shift());
 }
 
@@ -376,6 +451,12 @@ setInterval(() => {
   const now = Date.now();
   for (const job of jobs.values()) {
     if (job.endedAt ? now - job.endedAt > KEEP_MS : now - job.seenAt > ABANDONED_MS) remove(job);
+  }
+  for (const test of tests.values()) {
+    if (test.endedAt) {
+      if (now - test.endedAt > KEEP_MS) tests.delete(test.id);
+    } else if (now - test.seenAt > ABANDONED_MS) removeTest(test);
+    else if (now - test.createdAt > MAX_TEST_MS) finishTest(test, "failed", "too_long");
   }
 }, 1000).unref();
 
@@ -428,24 +509,95 @@ function problem(body) {
   const { text, rules, visitor } = body;
   if (typeof text !== "string" || !text.trim()) return "text must be a string and not empty";
   if (length(text) > MAX_TEXT) return `text must be at most ${MAX_TEXT} characters`;
+  return rulesProblem(rules) ?? (visitor === undefined ? null : visitorProblem(visitor));
+}
+
+function rulesProblem(rules) {
   if (!Array.isArray(rules) || rules.length < 1 || rules.length > MAX_RULES) return `rules must be 1 to ${MAX_RULES} strings`;
   for (const rule of rules) {
     if (typeof rule !== "string" || !rule.trim() || length(rule) > MAX_RULE) return `every rule must be 1 to ${MAX_RULE} characters`;
   }
-  // A code the site makes up for each visitor, never an address. It isn't logged or sent back.
-  if (visitor !== undefined && (typeof visitor !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(visitor))) return "visitor must be 1 to 64 letters and digits";
   return null;
 }
 
-async function newJob(req, res) {
-  let body;
+// A code the site makes up for each visitor, never an address. It isn't logged or sent back.
+const visitorProblem = (visitor) =>
+  typeof visitor !== "string" || !/^[A-Za-z0-9]{1,64}$/.test(visitor) ? "visitor must be 1 to 64 letters and digits" : null;
+
+function testProblem(body) {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return "body must be a JSON object";
+  const { texts, rules, visitor } = body;
+  if (!Array.isArray(texts) || texts.length < 1 || texts.length > MAX_TEST_TEXTS) return `texts must be 1 to ${MAX_TEST_TEXTS} strings`;
+  for (const text of texts) {
+    if (typeof text !== "string" || !text.trim() || length(text) > MAX_TEST_TEXT) return `every text must be 1 to ${MAX_TEST_TEXT} characters`;
+  }
+  return rulesProblem(rules) ?? visitorProblem(visitor);
+}
+
+// The body as JSON. Anything else is answered here and gives undefined.
+async function readJson(req, res) {
   try {
-    body = JSON.parse(await readBody(req));
+    return JSON.parse(await readBody(req));
   } catch (err) {
     const large = err instanceof RangeError;
     if (large) res.setHeader("Connection", "close");
-    return send(res, large ? 413 : 400, { error: large ? "input_too_large" : "invalid_input" });
+    send(res, large ? 413 : 400, { error: large ? "input_too_large" : "invalid_input" });
   }
+}
+
+// What the site may see about a test. The texts, the rules and the visitor never go back.
+function testView(test) {
+  const waiting = test.state === "waiting";
+  const { before, own } = test.endedAt ? { before: 0, own: 0 } : testSeconds(test);
+  return {
+    id: test.id,
+    state: test.state,
+    // Counts tests only: 1 = the next one.
+    place: waiting ? testLine.filter((other) => other.state === "waiting").indexOf(test) + 1 : 0,
+    waitSeconds: waiting ? Math.ceil(before) : 0,
+    secondsLeft: Math.ceil(before + own),
+    total: test.total,
+    results: test.results,
+    error: test.error,
+    models: { decider: DECIDER, explainer: EXPLAINER },
+  };
+}
+
+async function newTest(req, res) {
+  const body = await readJson(req, res);
+  if (body === undefined) return;
+  const wrong = testProblem(body);
+  if (wrong) return send(res, 400, { error: "invalid_input", message: wrong });
+  if (!ready) return send(res, 503, { error: "not_ready" });
+  if ([...tests.values()].some((test) => test.visitor === body.visitor && !test.endedAt)) return send(res, 429, { error: "test_running" });
+  const wait = Math.ceil(testSeconds(null).before);
+  if (wait > MAX_TEST_WAIT_S) return send(res, 503, { error: "busy", waitSeconds: wait });
+
+  const now = Date.now();
+  const { texts, rules, visitor } = body;
+  const chars = texts.reduce((total, text) => total + length(text), 0);
+  const test = { id: randomUUID(), texts, rules, visitor, total: texts.length, ruleCount: rules.length, chars, state: "waiting", results: [], error: null, retried: false, createdAt: now, seenAt: now, startedAt: 0, endedAt: 0 };
+  tests.set(test.id, test);
+  testLine.push(test);
+  pump();
+  send(res, 202, testView(test));
+}
+
+function oneTest(req, res, id, last) {
+  const test = tests.get(id);
+  if (!test) return send(res, 404, { error: "unknown_test" });
+  test.seenAt = Date.now();
+  if (req.method === "GET" && !last) return send(res, 200, testView(test));
+  if (req.method === "DELETE" && !last) {
+    removeTest(test);
+    return send(res, 200, { ok: true });
+  }
+  send(res, 404, { error: "not_found" });
+}
+
+async function newJob(req, res) {
+  const body = await readJson(req, res);
+  if (body === undefined) return;
   const wrong = problem(body);
   if (wrong) return send(res, 400, { error: "invalid_input", message: wrong });
   if (!ready) return send(res, 503, { error: "not_ready" });
@@ -473,6 +625,10 @@ const server = createServer(async (req, res) => {
     if (req.method === "GET" && first === "status" && !id) {
       const wait = waitSeconds();
       return send(res, 200, { ready, waiting: line.length + (deciding ? 1 : 0), waitSeconds: wait, busy: wait > MAX_WAIT_S });
+    }
+    if (first === "tests" && extra === undefined) {
+      if (id) return oneTest(req, res, id, last);
+      return req.method === "POST" ? await newTest(req, res) : send(res, 405, { error: "method_not_allowed" });
     }
     if (first !== "jobs" || extra !== undefined) return send(res, 404, { error: "not_found" });
     if (!id) return req.method === "POST" ? await newJob(req, res) : send(res, 405, { error: "method_not_allowed" });
