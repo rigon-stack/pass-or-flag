@@ -156,6 +156,31 @@ test("a database that stopped at 007: 008 keeps its rows and the live code, and 
   });
 });
 
+test("a database that stopped at 008: 009 can run twice, and the live code still works after it", async () => {
+  await inFreshSchema(async (db) => {
+    await migrate(db, "008_saving_feedback.sql");
+    await oldCode(db);
+    await liveOwnCode(db);
+    await migrate(db);
+    await migrate(db);
+    await oldCode(db);
+    await liveOwnCode(db);
+    // Only numbers about a test: no column could hold a text, a rule, a result or a visitor.
+    const { rows } = await db.query(
+      "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'rule_tests' ORDER BY ordinal_position",
+    );
+    assert.deepEqual(rows.map((r) => `${r.column_name} ${r.data_type}`), [
+      "id uuid",
+      "created_at timestamp with time zone",
+      "ended_at timestamp with time zone",
+      "text_count smallint",
+      "rule_count smallint",
+      "status text",
+    ]);
+    await assert.rejects(db.query("INSERT INTO rule_tests (id, text_count, rule_count, status) VALUES ($1, 1, 1, 'ok')", [randomUUID()]));
+  });
+});
+
 test("008's rules: no text, words or reasons on a row that isn't saved", async () => {
   await inFreshSchema(async (db) => {
     await migrate(db);
@@ -178,6 +203,6 @@ test("008's rules: no text, words or reasons on a row that isn't saved", async (
     await refused(insert(null, false, [slot, { ...slot, words: "text" }]), "checks_no_words_if_not_saved");
     await refused(insert(null, false, [{ ...slot, reason: "Why." }]), "checks_no_words_if_not_saved");
     const { rows } = await db.query("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE '%_created_at' ORDER BY 1");
-    assert.deepEqual(rows.map((r) => r.indexname), ["checks_created_at", "feedback_created_at", "quarantine_created_at"]);
+    assert.deepEqual(rows.map((r) => r.indexname), ["checks_created_at", "feedback_created_at", "quarantine_created_at", "rule_tests_created_at"]);
   });
 });

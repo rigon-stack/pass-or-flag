@@ -14,8 +14,9 @@ import { describeError, describeUnexpected } from "./log.js";
 import { invalidNote, MAX_NOTE_SIZE, takeNote, type NoteAnswer } from "./notes.js";
 import { emptySlots, runForApi } from "./own-checks.js";
 import { checksLeft, nextResetAt, reserveCheck, type ReachedLimit } from "./reservations.js";
+import { leaveRuleTest, readRuleTest, startRuleTest } from "./rule-tests.js";
 import { vercelHeaders } from "./vercel-headers.js";
-import { feedbackVisitorOf, personOf, takeStart, visitorOf } from "./speed.js";
+import { feedbackVisitorOf, personOf, takeStart, testVisitorOf, visitorOf } from "./speed.js";
 import { explainWebCheck, leaveWebCheck, readWebCheck, startWebCheck } from "./web-checks.js";
 
 export const app = express();
@@ -250,6 +251,22 @@ app.get("/web/checks/:id", ownProvider, useWebsiteKey, forCheck(readWebCheck), w
 app.post("/web/checks/:id/explain", ownProvider, useWebsiteKey, forCheck(explainWebCheck), webChecksErrorHandler);
 app.delete("/web/checks/:id", ownProvider, useWebsiteKey, forCheck(leaveWebCheck), webChecksErrorHandler);
 
+const noStore: RequestHandler = (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+};
+
+// "Test your rules" (src/rule-tests.ts): no key, and nothing about OpenRouter in the answers.
+app.post("/web/tests", noStore, parseJson, async (req, res) => {
+  send(res, await startRuleTest(req.body, visitorOf(req), testVisitorOf(req)));
+});
+app.get("/web/tests/:id", noStore, async (req, res) => {
+  send(res, await readRuleTest(String(req.params.id)));
+});
+app.delete("/web/tests/:id", noStore, async (req, res) => {
+  send(res, await leaveRuleTest(String(req.params.id)));
+});
+
 // What the web page shows on load. Never calls a model and writes nothing. server is our own server: up, busy or
 // down; asking it can't make this route fail.
 app.get("/web/status", async (req, res) => {
@@ -264,11 +281,6 @@ app.get("/web/status", async (req, res) => {
     waitSeconds: server.kind === "down" ? null : server.waitSeconds,
   });
 });
-
-const noStore: RequestHandler = (req, res, next) => {
-  res.set("Cache-Control", "no-store");
-  next();
-};
 
 // The page's notes about a visit (src/notes.ts). PostHog gets them after the answer, like the emails below.
 function sendNote(res: Response, { status, body, deliver }: NoteAnswer): void {

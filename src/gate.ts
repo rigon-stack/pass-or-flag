@@ -227,7 +227,7 @@ function readDetails(details: unknown, positions: number[], text: string | null,
   return positions.map((rule) => byRule.get(rule)!);
 }
 
-/* ---------- the five things we ask ---------- */
+/* ---------- the five things we ask about a check ---------- */
 
 // down: no answer, wrong secret, 5xx, not_ready or nonsense. busy: the line is too long right now.
 export type Unavailable = { kind: "down" } | { kind: "busy"; waitSeconds: number };
@@ -330,5 +330,112 @@ export async function leave(id: string): Promise<boolean> {
     return reply.ok && (reply.status === 200 || (reply.status === 404 && errorCode(reply.body) === "unknown_job"));
   } catch {
     return false;
+  }
+}
+
+/* ---------- tests of rules ---------- */
+
+export type GateTestState = "waiting" | "running" | "done" | "failed";
+export type TestResult = { result: "pass" | "flag"; broken: number[] };
+
+export type GateTest = {
+  id: string;
+  state: GateTestState;
+  place: number;
+  waitSeconds: number;
+  secondsLeft: number;
+  total: number;
+  // The finished texts, in the order they were sent.
+  results: TestResult[];
+  error: GateError | null;
+};
+
+const TEST_STATES = new Set<GateTestState>(["waiting", "running", "done", "failed"]);
+
+// Builds our own object from the gate's view of a test, or returns null if anything doesn't fit. total and ruleCount
+// are how many texts and rules we sent. The models are not passed on, so they are not read.
+function readGateTest(value: unknown, total: number, ruleCount: number, expectedId?: string): GateTest | null {
+  if (!isObject(value)) return nonsense("a test that is not an object");
+  const { id, state, place, waitSeconds, secondsLeft, results, error } = value;
+  if (typeof id !== "string" || !UUID.test(id)) return nonsense("a test id that is not a UUID");
+  if (expectedId !== undefined && id.toLowerCase() !== expectedId.toLowerCase()) return nonsense("another test's id");
+  if (typeof state !== "string" || !TEST_STATES.has(state as GateTestState)) return nonsense("an unknown state");
+  if (!isCount(place) || !isCount(waitSeconds) || !isCount(secondsLeft)) return nonsense("a place or time that is not a whole number");
+  if (value.total !== total) return nonsense("another number of texts");
+  if (!Array.isArray(results) || results.length > total) return nonsense("results that are not a list of the texts");
+  const finished: TestResult[] = [];
+  for (const item of results) {
+    const read = readTestResult(item, ruleCount);
+    if (!read) return null;
+    finished.push(read);
+  }
+  if (error !== null && !(typeof error === "string" && ERRORS.has(error as GateError))) return nonsense("an unknown error");
+
+  const s = state as GateTestState;
+  if ((s === "failed") !== (error !== null)) return nonsense(`${s} ${error === null ? "without" : "with"} an error`);
+  if (s === "done" && finished.length !== total) return nonsense("done without all results");
+  if (s === "waiting" && finished.length > 0) return nonsense("results while waiting");
+
+  return { id: id.toLowerCase(), state: s, place, waitSeconds, secondsLeft, total, results: finished, error: error as GateError | null };
+}
+
+function readTestResult(item: unknown, ruleCount: number): TestResult | null {
+  if (!isObject(item)) return nonsense("a result that is not an object");
+  const { result, broken } = item;
+  if (result !== "pass" && result !== "flag") return nonsense("a result that is not pass or flag");
+  if (!Array.isArray(broken)) return nonsense("broken is not a list");
+  const seen = new Set<number>();
+  for (const rule of broken) {
+    if (!isCount(rule) || rule >= ruleCount) return nonsense("a rule that doesn't exist");
+    if (seen.has(rule)) return nonsense("a rule twice");
+    seen.add(rule);
+  }
+  if ((result === "flag") !== seen.size > 0) return nonsense("a flag without broken rules, or a pass with some");
+  return { result, broken: [...seen] };
+}
+
+export type CreatedTest = { kind: "created"; test: GateTest } | { kind: "test_running" } | Unavailable;
+
+// Puts a new test in the gate's line for tests. texts and rules must already be validated. An older gate has no
+// /tests and answers 404: that is down too.
+export async function createTest(texts: string[], rules: string[], visitor: string): Promise<CreatedTest> {
+  const reply = await request("/tests", "POST", CREATE_TIMEOUT_MS, { texts, rules, visitor });
+  if (!reply.ok) return DOWN;
+  if (reply.status === 429 && errorCode(reply.body) === "test_running") return { kind: "test_running" };
+  if (reply.status === 503 && errorCode(reply.body) === "busy") {
+    const wait = isObject(reply.body) ? reply.body.waitSeconds : undefined;
+    return isCount(wait) ? { kind: "busy", waitSeconds: wait } : (nonsense("busy without a wait") ?? DOWN);
+  }
+  if (reply.status !== 202) {
+    if (reply.status < 500) console.error(`The gate refused a new test (${reply.status} ${errorCode(reply.body) ?? "no code"}).`);
+    return DOWN;
+  }
+  const test = readGateTest(reply.body, texts.length, rules.length);
+  if (test && (test.state === "waiting" || test.state === "running")) return { kind: "created", test };
+  if (test) nonsense(`a new test that is already ${test.state}`);
+  // The gate may have made the test anyway; don't leave it in the line.
+  const id = isObject(reply.body) ? reply.body.id : undefined;
+  if (typeof id === "string" && UUID.test(id)) await dropTest(id);
+  return DOWN;
+}
+
+// unknown: the gate doesn't know the test (404 unknown_test). unreachable: no usable answer this time.
+export type ReadTest = { kind: "test"; test: GateTest } | { kind: "unknown" } | { kind: "unreachable" };
+
+export async function readTest(id: string, total: number, ruleCount: number): Promise<ReadTest> {
+  const reply = await request(`/tests/${id}`, "GET", READ_TIMEOUT_MS);
+  if (!reply.ok) return { kind: "unreachable" };
+  if (reply.status === 404 && errorCode(reply.body) === "unknown_test") return { kind: "unknown" };
+  if (reply.status !== 200) return { kind: "unreachable" };
+  const test = readGateTest(reply.body, total, ruleCount, id);
+  return test ? { kind: "test", test } : { kind: "unreachable" };
+}
+
+// Stops the test and lets the gate forget it. Never throws.
+export async function dropTest(id: string): Promise<void> {
+  try {
+    await request(`/tests/${id}`, "DELETE", READ_TIMEOUT_MS);
+  } catch {
+    // The gate drops a test nobody asks about by itself.
   }
 }

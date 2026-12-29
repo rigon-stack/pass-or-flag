@@ -24,6 +24,23 @@ export const tooManyOpen = (): Answer => ({
   body: { error: "too_many_open", message: "You already have checks running. Please wait until one of them is done." },
 });
 
+// 429 too_many_tests, when this visitor has started all the tests of this hour.
+export function tooManyTests(retryAfterSeconds: number, limit: number): Answer {
+  return {
+    status: 429,
+    headers: { "Retry-After": String(retryAfterSeconds) },
+    body: { error: "too_many_tests", message: "Too many tests in one hour. Please try again later.", retryAfterSeconds, limit },
+  };
+}
+
+// 429 test_running: one test at a time per visitor.
+export const testRunning = (): Answer => ({
+  status: 429,
+  body: { error: "test_running", message: "You already have a test running. Please wait until it is done." },
+});
+
+export const notFoundTest = (): Answer => ({ status: 404, body: { error: "unknown_test" } });
+
 export type OwnUnavailableError = "busy" | "server_down" | "server_stopped" | "too_long" | "model_error";
 
 // 503 when our own server can't give an answer and nothing else was tried. busy carries the wait, also as Retry-After.

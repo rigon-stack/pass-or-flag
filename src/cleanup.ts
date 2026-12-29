@@ -10,7 +10,7 @@ import { OLD_WINDOW, take } from "./speed.js";
 
 const KEEP = "interval '90 days'";
 // The big one last, so it can't use up the time of the others.
-const TABLES = ["feedback", "quarantine", "checks"] as const;
+const TABLES = ["feedback", "quarantine", "rule_tests", "checks"] as const;
 // Different from the ones in src/reservations.ts and src/feedback.ts.
 const NOTICE_LOCK_ID = 727_003;
 const MIN_SECRET_CHARS = 16;
@@ -96,7 +96,7 @@ async function sendWaitingNotices(): Promise<{ waiting: number; databaseMb: numb
 // One step failing never stops the others, but then the answer is 500, so the run shows up as failed on Vercel.
 export async function cleanup(): Promise<Answer> {
   const deadline = Date.now() + cleanupSettings.budgetMs;
-  const numbers: Record<string, number> = { feedback: 0, quarantine: 0, checks: 0, waiting: 0, databaseMb: 0, notices: 0, failed: 0 };
+  const numbers: Record<string, number> = { feedback: 0, quarantine: 0, rule_tests: 0, checks: 0, waiting: 0, databaseMb: 0, notices: 0, failed: 0 };
   const step = async (name: string, run: () => Promise<void>) => {
     try {
       await run();
