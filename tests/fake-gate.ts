@@ -2,15 +2,17 @@
 // answers whatever the test sets. No test ever reaches the real gate.
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createTlsServer } from "node:https";
+import type { AddressInfo, Socket } from "node:net";
 
 export const GATE_SECRET = "fake-gate-secret-that-is-long-enough-0123456789";
 export const MODELS = { decider: "d3:4b", explainer: "gemma4:e4b" };
 
 export type View = Record<string, unknown>;
 export type Seen = { method: string; path: string; authorized: boolean; body: unknown };
-// A raw answer: status, and either JSON or a raw string; headers are optional.
-export type Raw = { status: number; body?: unknown; raw?: string; headers?: Record<string, string> };
+// A raw answer: status, and either JSON or a raw string; headers are optional. hangUp closes the connection instead
+// of answering, and unfinished sends the answer but never ends it.
+export type Raw = { status: number; body?: unknown; raw?: string; headers?: Record<string, string>; hangUp?: boolean; unfinished?: boolean };
 
 // The gate's view of a check, with the fields the test doesn't care about filled in.
 export function view(id: string, fields: View = {}): View {
@@ -38,6 +40,8 @@ export class FakeGate {
   server!: Server;
   url = "";
   seen: Seen[] = [];
+  // Every connection ever made to it, also those that never sent a request.
+  connections: Socket[] = [];
   status = { ready: true, waiting: 0, waitSeconds: 0, busy: false };
   // What each check answers, read by read: the first entry is used and removed while more than one is left.
   jobs = new Map<string, View[]>();
@@ -57,10 +61,13 @@ export class FakeGate {
   // Answers the next requests with these instead, in order, whatever they are.
   interrupt: Raw[] = [];
 
-  async start(): Promise<this> {
-    this.server = createServer((req, res) => void this.handle(req, res));
+  // With a certificate it speaks https.
+  async start(tls?: { key: string; cert: string }): Promise<this> {
+    const handle = (req: IncomingMessage, res: ServerResponse) => void this.handle(req, res);
+    this.server = tls ? createTlsServer(tls, handle) : createServer(handle);
+    this.server.on("connection", (socket: Socket) => this.connections.push(socket));
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
-    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+    this.url = `${tls ? "https" : "http"}://127.0.0.1:${this.port}`;
     return this;
   }
 
@@ -69,8 +76,17 @@ export class FakeGate {
     return new Promise((resolve) => this.server.close(() => resolve()));
   }
 
+  get port(): number {
+    return (this.server.address() as AddressInfo).port;
+  }
+
+  get open(): number {
+    return this.connections.filter((socket) => !socket.destroyed).length;
+  }
+
   reset(): void {
     this.seen = [];
+    this.connections = [];
     this.status = { ready: true, waiting: 0, waitSeconds: 0, busy: false };
     this.jobs.clear();
     this.nextSteps = [];
@@ -111,7 +127,9 @@ export class FakeGate {
     const authorized = req.headers.authorization === `Bearer ${GATE_SECRET}`;
     this.seen.push({ method: req.method ?? "", path, authorized, body });
     const answer = this.answer(req.method ?? "", path, body, authorized);
+    if (answer.hangUp) return void req.socket.destroy();
     res.writeHead(answer.status, { "Content-Type": "application/json", ...answer.headers });
+    if (answer.unfinished) return void res.write(answer.raw ?? "");
     res.end(answer.raw ?? JSON.stringify(answer.body ?? {}));
   }
 
