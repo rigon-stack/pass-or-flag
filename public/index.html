@@ -46,23 +46,38 @@
 <main id="normal" class="normal">
 <section class="intro">
 <h1 class="title">Check your text against your own rules</h1>
-<p class="lead">Write the rules in plain words. See which ones your text breaks, and the exact words to fix.</p>
+<div id="sides" class="sides js-only" hidden><button type="button" class="tab" id="side-check" aria-pressed="true">Check a text</button><button type="button" class="tab" id="side-test" aria-pressed="false">Test your rules</button></div>
+<p id="check-lead" class="lead">Write the rules in plain words. See which ones your text breaks, and the exact words to fix.</p>
+<p id="test-lead" class="lead" hidden>Add texts where you already know the right answer. We check them with your rules and show you where the rules get it wrong.</p>
 <noscript><p class="nojs">Checking needs JavaScript. You can still use the API from your code.</p></noscript>
 <div class="js-only">
-<div class="fields">
-<div class="field-text">
+<div id="fields" class="fields">
+<div id="field-text" class="field-text">
 <div class="label-row label-row-text"><label for="text" class="label">Text to check</label><span id="text-msg" class="alert" role="alert" hidden></span><span id="text-len" class="count" aria-live="off"></span></div>
 <textarea id="text" rows="4" aria-describedby="text-len"></textarea>
 </div>
-<div class="field-rules">
+<div id="field-examples" class="field-examples" hidden>
+<div class="label-row"><h2 id="ex-title" class="label">Your examples</h2><span id="ex-count" class="count"></span><button type="button" id="ex-clear" class="remove" hidden>Remove all</button></div>
+<ul id="ex-list" class="ex-list" aria-labelledby="ex-title"></ul>
+<button type="button" id="ex-fill" class="add" hidden>Try it with our examples</button>
+<div id="ex-new">
+<div class="label-row ex-label-row"><label for="ex-text" class="ex-label">Paste another one</label><span id="ex-len" class="count" aria-live="off"></span></div>
+<textarea id="ex-text" rows="2" placeholder="One ad, reply or product text" aria-describedby="ex-len"></textarea>
+<div class="ex-add"><button type="button" id="ex-pass" class="try" data-kind="line">This should pass</button><button type="button" id="ex-flag" class="try" data-kind="line">This should flag</button></div>
+<p id="ex-msg" class="alert ex-msg" role="alert" hidden></p>
+</div>
+<p id="ex-full" class="rules-full" hidden>10 examples is the most for one test. Remove one to add another.</p>
+</div>
+<div id="field-rules" class="field-rules">
 <div class="label-row"><h2 id="rules" class="label">Rules</h2><span id="rule-msg" class="alert" role="alert" hidden></span><span id="rule-count" class="count"></span></div>
 <ul id="rule-list" class="rule-list" aria-labelledby="rules"></ul>
 <div id="rule-row" class="rule-row"><input id="rule" type="text" aria-label="New rule" placeholder="Write another rule"><button type="button" id="add" class="add">Add rule</button></div>
 <p id="rules-full" class="rules-full" role="status"></p>
+<p id="rules-shared" class="rules-full" hidden>The same rules are used in both views. Fix them here, then check your next text with them.</p>
 </div>
 </div>
 <div id="banner" role="status"></div>
-<div class="actions">
+<div id="check-actions" class="actions">
 <div class="actions-main">
 <div class="check-row"><button type="button" id="check" class="check" data-kind="solid" aria-disabled="false">Check</button><span class="hint">No login and no API key needed.</span></div>
 <div class="save">
@@ -72,13 +87,28 @@
 </div>
 <div class="examples"><span class="examples-label">Or try an example:</span><button type="button" class="example" data-example="ad" aria-pressed="false">Healthcare ad</button><button type="button" class="example" data-example="reply" aria-pressed="false">Support reply</button><button type="button" class="example" data-example="product" aria-pressed="false">Product text</button></div>
 </div>
-<p class="privacy">Checked by d3 and Gemma 4, two open AI models on our own server. If it's down or busy, OpenRouter can check your text instead. Saved texts are deleted after 90 days. Don't paste private text.</p>
+<p id="check-privacy" class="privacy">Checked by d3 and Gemma 4, two open AI models on our own server. If it's down or busy, OpenRouter can check your text instead. Saved texts are deleted after 90 days. Don't paste private text.</p>
+<div id="test-actions" hidden>
+<div id="test-down" role="status"></div>
+<div class="test-row"><button type="button" id="test-run" class="check" data-kind="solid" aria-disabled="false">Test my rules</button><span id="test-hint" class="hint"></span></div>
+<p class="privacy">Your examples and rules go to our server to be tested, but we don't save them. They're gone when you reload the page.</p>
+</div>
 </div>
 </section>
 <section id="band" class="band js-only" aria-label="Result" aria-live="polite">
 <div id="band-body"></div>
 <div id="counter-wrap" class="counter-wrap" hidden><p id="counter" class="counter"></p></div>
 </section>
+<section id="test-band" class="band js-only" aria-label="Test result" hidden>
+<div class="test-in">
+<div class="test-top"><h2 id="test-head" class="test-head"></h2><button type="button" id="test-stop" class="add" hidden>Stop</button></div>
+<p id="test-sub" class="test-sub"></p>
+<p id="test-body" class="msg-body" hidden></p>
+<div class="msg-acts"><button type="button" id="test-act" class="try" data-kind="line" hidden></button></div>
+<ul id="test-rows" class="test-rows"></ul>
+</div>
+</section>
+<p id="test-say" class="sr-only" aria-live="polite" hidden></p>
 <section class="wrap story">
 <h2 class="story-title">A first check before the lawyer</h2>
 <div>

@@ -155,9 +155,17 @@ test("the page counts with the same limits as the API", async () => {
     [limits.MAX_TEXT_CHARS, limits.MAX_RULES, limits.MAX_RULE_CHARS, limits.speedLimit.perMinute, limits.MAX_MESSAGE_CHARS, limits.MAX_EMAIL_CHARS],
   );
   for (const text of ["", "abc", "😀é", "e\u0301", "\ud83d"]) assert.equal(flow.charCount(text), limits.charCount(text));
+  const rules = await import(new URL("rule-tests.js", PUBLIC).href);
+  assert.deepEqual([rules.MAX_TEST_TEXTS, rules.MAX_TEST_TEXT], [limits.MAX_TEST_TEXTS, limits.MAX_TEST_TEXT_CHARS]);
   const html = await readFile(new URL("index.html", PUBLIC), "utf8");
   const topics = [...html.matchAll(/name="topic" value="(\w+)"/g)].map((m) => m[1]);
   assert.deepEqual(topics.sort(), [...limits.FEEDBACK_TOPICS].sort());
+});
+
+test('"Test your rules" is hidden in the HTML until app.js shows it', async () => {
+  const html = await readFile(new URL("index.html", PUBLIC), "utf8");
+  assert.match(html, /<div id="sides"[^>]* hidden>/);
+  for (const id of ["test-lead", "field-examples", "rules-shared", "test-actions", "test-band", "test-say"]) assert.match(html, new RegExp(`id="${id}"[^>]* hidden>`), id);
 });
 
 test("the three drafts are Flag, Flag, Pass", async () => {
@@ -174,6 +182,7 @@ test("the page's files are served with their types", async () => {
     ["/styles.css", /^text\/css/],
     ["/app.js", /javascript/],
     ["/flow.js", /javascript/],
+    ["/rule-tests.js", /javascript/],
     ["/fonts/courier-prime-700-latin.woff2", /^font\/woff2/],
     ["/icon.svg", /^image\/svg\+xml/],
   ] as const) {

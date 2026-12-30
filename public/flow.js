@@ -497,6 +497,8 @@ export function createFlow({ onCheck, onServer, now = () => Date.now(), ...env }
   return {
     info: () => ({ ...info }),
     askStatus,
+    // Another route (a test of rules) was told that our server is down.
+    serverDown: () => learn({}, 'down'),
     // The two ways to start a check. withOpenRouter only ever follows a click on a button that names OpenRouter, or
     // --openrouter; nothing in this file calls it. While our server is up, our server checks it.
     check: (input) => begin(input, 'own'),
