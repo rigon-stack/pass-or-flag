@@ -809,7 +809,7 @@ function renderTests(st, busy) {
     te.down.className = down ? 'box' : '';
     te.down.replaceChildren(...(down ? [make('p', 'box-head', DOWN.head), make('p', 'box-body', DOWN.body)] : []));
   }
-  const read = rulesNow(st), press = tests.button({ texts: texts(st), rules: read.rules, down, tooLong: read.tooLong });
+  const read = rulesNow(st), press = tests.button({ texts: texts(st), rules: read.rules, down, tooLong: read.tooLong, unmarked: !!st.exDraft.trim() });
   setText(te.run, press.label);
   te.run.setAttribute('aria-disabled', String(press.disabled));
   setText(te.hint, press.line);

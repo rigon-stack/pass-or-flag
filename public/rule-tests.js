@@ -273,14 +273,15 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
     return { running: false, head: `${right.length} of ${read} right`, sub: sub.join(' '), rows: sorted };
   }
 
-  // The button and the line next to it. tooLong: the rule in the field can't be added, so a click has something to say.
-  function button({ texts, rules, down, tooLong = false }) {
+  // The button and the line next to it. tooLong: the rule in the field can't be added. unmarked: the example field has a
+  // text that isn't marked yet. With either, a click has something to say.
+  function button({ texts, rules, down, tooLong = false, unmarked = false }) {
     if (current) return { label: current.phase === 'line' ? 'Waiting' : 'Testing', disabled: true, line: '' };
     if (down) return { label: 'Test my rules', disabled: true, line: '' };
     if (!texts.length || !rules.length) return { label: 'Test my rules', disabled: false, line: '' };
     const send = missing(texts, rules);
     const some = texts.some((t) => rules.some((r) => answers.has(key(t, r))));
-    if (!send.texts.length) return { label: 'Test again', disabled: !tooLong, line: 'Change a rule or add an example, then test again.' };
+    if (!send.texts.length) return { label: 'Test again', disabled: !tooLong && !unmarked, line: 'Change a rule or add an example, then test again.' };
     const time = duration(estimate(send.texts, send.rules));
     if (some) return { label: 'Test again', disabled: false, line: `Only what hasn't been tested yet runs, ${time}.` };
     return { label: 'Test my rules', disabled: false, line: `${many(texts.length, 'example')}, ${many(rules.length, 'rule')}, ${time}.` };

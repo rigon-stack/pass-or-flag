@@ -238,6 +238,15 @@ test("nothing to send: a removed rule, a flipped example, a removed example; the
   assert.equal(s.of("POST").length, 1);
 });
 
+test("everything known, but a text in the field isn't marked: the button can be clicked, and the click says so", async () => {
+  const s = new Sim();
+  await s.done(RESULTS);
+  const ask = (unmarked: boolean) => s.tests.button({ texts: texts(EXAMPLES), rules: RULES, down: false, unmarked });
+  assert.equal(ask(false).disabled, true);
+  assert.equal(ask(true).disabled, false);
+  assert.equal(R.readTest({ examples: EXAMPLES, exampleDraft: "Buy now.", rules: RULES, draft: "" }).problem, "unmarked");
+});
+
 test("a changed rule leaves the result as it is until the next test", async () => {
   const s = new Sim();
   await s.done(RESULTS);
