@@ -179,6 +179,58 @@ html:not([data-view=cli]) #cli{display:none}
 .counter-wrap{box-sizing:border-box;max-width:1320px;width:100%;margin:0 auto;padding:0 var(--pad) 32px}
 .counter{margin:0;text-wrap:balance;font-size:16px;line-height:1.5;color:var(--quiet)}
 
+/* ---------- Test your rules (hidden behind ?tests=on, see app.js) ---------- */
+.sides{margin-top:22px;display:flex;flex-wrap:wrap;gap:4px 32px;border-bottom:1px solid var(--line)}
+.sides .tab{min-height:48px;font-size:19px}
+/* Without the switch the line under the title stays where it was. */
+.sides:not([hidden])+.lead{margin-top:22px}
+#test-lead{margin-top:22px;max-width:62ch}
+.fields.testing{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start;margin-top:36px}
+@media (max-width:1023px){.fields.testing{grid-template-columns:minmax(0,1fr)}}
+.field-examples{min-width:0}
+.ex-list{list-style:none;margin:4px 0 0;padding:0}
+.ex{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 24px;align-items:center;min-height:56px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ex-text,.res-text,.ok-text{margin:0;font-family:var(--mono);line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
+.ex-text{font-size:17px}
+.want{min-width:118px;min-height:44px;padding:0;border:0;background:transparent;color:var(--quiet);font-family:inherit;font-size:15px;text-align:left;cursor:pointer}
+.want strong{color:var(--text);font-weight:600}
+.ex-label-row{margin:20px 0 8px}
+.ex-label{font-size:16px;color:var(--quiet)}
+#ex-text{display:block;box-sizing:border-box;width:100%;margin:0;padding:12px 14px;font-family:var(--mono);font-size:17px;line-height:1.5;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:2px;resize:vertical;scrollbar-color:var(--line) transparent}
+.ex-add{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:12px}
+.ex-add .try{min-height:44px;padding:0 18px;font-size:17px}
+.ex-msg{margin:8px 0 0}
+#rule-list .edit,.done-edit{color:var(--blue);font-weight:600}
+.done-edit{flex:none;font-size:16px}
+.rule-acts{display:flex;flex:none;gap:16px}
+.rule-edit{flex:1 1 0;min-width:0;box-sizing:border-box;height:44px;padding:0 10px;border:1px solid var(--line);border-radius:2px;background:var(--card);color:var(--text);font-family:inherit;font-size:17px}
+.test-row{display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;margin-top:30px}
+#test-down.box{margin-top:60px}
+#test-down:not(.box)+.test-row{margin-top:60px}
+/* A button in the heading's line must not push it below the heading of the rules. */
+#ex-clear{margin:-11px 0}
+.test-in{box-sizing:border-box;width:100%;max-width:1320px;margin:0 auto;padding:48px var(--pad)}
+.test-in:has(.msg){padding-top:60px}
+.test-top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 32px}
+.test-head{margin:0;font-size:clamp(30px,4.5vw,46px);line-height:1.2;font-weight:700;text-wrap:balance}
+.test-head.msg{font-size:clamp(22px,6vw,28px);line-height:1.35;font-weight:600}
+.test-sub{margin:8px 0 0;max-width:66ch;font-size:18px;line-height:1.5;color:var(--quiet);text-wrap:pretty}
+.test-sub:empty{display:none}
+.test-rows{list-style:none;margin:30px 0 0;padding:0}
+.test-rows:empty{display:none}
+.res{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:8px 56px;align-items:baseline;padding:20px 0;border-top:1px solid var(--line)}
+.res-text{font-size:clamp(20px,2.4vw,26px)}
+.res-what{margin:0;font-size:18px;line-height:1.4;font-weight:600;color:var(--red)}
+.res-why{margin:6px 0 0;font-size:17px;line-height:1.5;color:var(--quiet);text-wrap:pretty;overflow-wrap:anywhere}
+.ok{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.ok .pencil-mark{stroke-width:2.2}
+.ok-text{font-size:17px}
+.ok.open .ok-text{color:var(--quiet)}
+.ok-note{font-size:16px;color:var(--quiet);text-align:right}
+@media (max-width:760px){.res{grid-template-columns:minmax(0,1fr)}.ex{grid-template-columns:minmax(0,1fr) auto}.ex-text{grid-column:1/-1}}
+@media (max-width:639px){.test-row .check{width:100%}}
+.sr-only{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
 /* ---------- Normal view: the sections below the result ---------- */
 .wrap{box-sizing:border-box;max-width:1320px;margin:0 auto;padding-left:var(--pad);padding-right:var(--pad)}
 .low-title{margin:0;font-size:22px;line-height:1.3;font-weight:600;text-wrap:balance}

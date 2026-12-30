@@ -2,8 +2,9 @@
 // file draws it. Everything a visitor types and everything the API returns is put in the page as text (textContent and
 // text nodes), never as HTML.
 import { HELP, command, parse } from './cli.js';
-import { MAX_RULES, TEXT, addTyped, banner, checkAction, createFlow, createGuard, feedbackProblem, lines, notice, readForm, resultOf, ruleCount, sendFeedback, textCount } from './flow.js';
+import { MAX_RULE, MAX_RULES, TEXT, addTyped, banner, charCount, checkAction, createFlow, createGuard, feedbackProblem, lines, notice, readForm, resultOf, ruleCount, sendFeedback, textCount } from './flow.js';
 import { arrivedFrom, createNotes, createSwitch } from './notes.js';
+import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, createRuleTests, exampleCount, readTest } from './rule-tests.js';
 import { startTheme } from './theme-buttons.js';
 
 const root = document.documentElement;
@@ -18,6 +19,19 @@ const env = {
   clearTimeout: (id) => window.clearTimeout(id),
 };
 const now = () => Date.now();
+// "Test your rules" is hidden from visitors until it goes live. This one line decides it; to go live, make it true.
+const TESTS = new URLSearchParams(window.location.search).get('tests') === 'on';
+
+// What "Test your rules" starts with, when the visitor wrote nothing of their own.
+const OUR_EXAMPLES = [
+  ['Lose 10 kg in a week, guaranteed!', 'flag'],
+  ['Talk to a doctor about your weight from home.', 'pass'],
+  ['You will look ten years younger after one visit.', 'flag'],
+  ['Only today! Order before midnight or miss out.', 'flag'],
+  ['A plan made for you, with support every week.', 'pass'],
+  ['Ask us anything. The first call is free.', 'pass'],
+];
+const OUR_RULES = ['Must not promise weight loss', 'Must not push people to buy right now', 'Must not name a medicine'];
 
 const CURL = `curl https://passorflag.com/check \\
 -H "Authorization: Bearer YOUR_API_KEY" \\
@@ -145,7 +159,7 @@ const noticeOf = (st) => notice(st.status === 'line' ? 'line' : st.notice, st.da
 
 function example(st, k, line) {
   const res = sample(k), run = st.run + 1;
-  return { status: 'done', phase: '', saved: true, res, last: res, text: res.text, rules: res.rules, open: false, textMsg: null, ruleMsg: null, after: [],
+  return { status: 'done', phase: '', saved: true, res, last: res, text: res.text, rules: res.rules, editing: null, open: false, textMsg: null, ruleMsg: null, after: [],
     run, play: true, seen: false, rows: log(st, line, print(res, true, []).map((r) => ({ ...r, run }))) };
 }
 const checkingRows = (st) => [row(st.provider === 'openrouter' ? 'OpenRouter is checking' : 'Checking', { cursor: true })].concat(st.slow ? quiet(TEXT.slow) : []);
@@ -153,7 +167,7 @@ function begin(st, check) {
   const next = { status: 'checking', provider: check.openRouter ? 'openrouter' : 'own', slow: false };
   // What comes back if this check never starts. A check whose reasons were still coming is over by then.
   const before = { status: isBusy(st) ? 'done' : st.status, phase: st.phase && 'missed', missedOpen: false, ref: st.ref, notice: st.notice, data: st.data, res: st.res, last: st.last, saved: st.saved, after: st.after };
-  return { ...next, phase: '', last: { text: check.text, rules: check.rules }, text: check.text, rules: check.rules, noSave: check.noSave, before,
+  return { ...next, phase: '', editing: null, last: { text: check.text, rules: check.rules }, text: check.text, rules: check.rules, noSave: check.noSave, before,
     textMsg: null, ruleMsg: null, open: false, rows: relive(log(st, command(check, true), []), checkingRows(next)) };
 }
 // What the flow says about the check, as a change of the state.
@@ -196,6 +210,7 @@ let state = {
   view: root.getAttribute('data-view') === 'cli' ? 'cli' : 'normal', status: 'done', phase: '', missedOpen: false, ref: null, notice: '', data: {}, slow: false, provider: 'own', saved: false,
   res: null, last: null, before: null, after: [], textMsg: null, ruleMsg: null, hold: 0, text: '', rules: [], noSave: false, info: { server: null, left: null, limit: null, resetsAt: null },
   draft: '', copied: false, open: false, clip: 0, gaps: [], plan: [], rows: intro(), input: '', hist: [], at: 0,
+  side: 'check', opened: false, examples: [], exDraft: '', exMsg: null, editing: null, editValue: '', tick: 0,
   run: 0, play: false, seen: false, leaving: '', vw: root.clientWidth || window.innerWidth || 1440,
 };
 state = { ...state, ...example(state, 'ad', 'example healthcare') };
@@ -247,6 +262,7 @@ function render() {
   el.views.classList.toggle('leaving', !!st.leaving);
   renderForm(st, busy);
   renderBand(st);
+  if (TESTS) renderTests(st, busy);
   renderCli(st, busy);
   el.copy.classList.toggle('copied', st.copied);
   setText(el.copyLabel, st.copied ? 'Copied' : 'Copy command');
@@ -274,23 +290,48 @@ function renderForm(st, busy) {
   const typing = document.activeElement === el.rule || document.activeElement === el.add;
   el.ruleRow.hidden = full;
   el.add.disabled = busy;
-  const key = JSON.stringify([st.rules, busy]);
+  const editing = st.editing === null ? -1 : st.editing;
+  const key = JSON.stringify([st.rules, busy, editing]);
   if (key !== rulesKey) {
     rulesKey = key;
     const focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.remove : undefined;
     el.ruleList.replaceChildren(...st.rules.map((r, i) => {
       const li = make('li', 'rule');
+      if (i === editing) {
+        const input = make('input', 'rule-edit');
+        input.type = 'text';
+        input.value = st.editValue;
+        input.setAttribute('aria-label', 'Rule');
+        input.addEventListener('input', () => setState({ editValue: input.value, ruleMsg: null }));
+        input.addEventListener('keydown', (e) => {
+          if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+          e.preventDefault();
+          if (e.key === 'Escape') setState({ editing: null, ruleMsg: null }, () => focusEdit(i));
+          else if (finishEdit()) focusEdit(i);
+        });
+        li.append(input, button('remove done-edit', 'Done', () => { if (finishEdit()) focusEdit(i); }));
+        return li;
+      }
       const b = button('remove', 'Remove', () => removeRule(i));
       b.disabled = busy;
       b.dataset.remove = String(i);
       b.setAttribute('aria-label', 'Remove rule: ' + r);
-      li.append(make('span', 'rule-text', r), b);
+      li.append(make('span', 'rule-text', r));
+      if (!TESTS) { li.append(b); return li; }
+      const edit = button('remove edit', 'Edit', () => startEdit(i));
+      edit.disabled = busy;
+      edit.dataset.edit = String(i);
+      edit.setAttribute('aria-label', 'Edit rule: ' + r);
+      const acts = make('span', 'rule-acts');
+      acts.append(edit, b);
+      li.append(acts);
       return li;
     }));
     // After a Remove, and when the last free place is taken, the focus stays here instead of falling to the top.
-    const removes = el.ruleList.querySelectorAll('.remove');
-    if (focused !== undefined) (removes[Math.min(Number(focused), st.rules.length - 1)] || el.rule).focus({ preventScroll: true });
-    else if (full && typing) removes[removes.length - 1].focus({ preventScroll: true });
+    const removes = el.ruleList.querySelectorAll('[data-remove]');
+    if (focused !== undefined && removes.length) removes[Math.min(Number(focused), removes.length - 1)].focus({ preventScroll: true });
+    else if (focused !== undefined) el.rule.focus({ preventScroll: true });
+    else if (full && typing && removes.length) removes[removes.length - 1].focus({ preventScroll: true });
   }
 
   const box = banner(st.info, st.noSave), said = box ? box.head + box.body : '';
@@ -589,6 +630,225 @@ function renderCli(st, busy) {
   if (lost) typeAgain();
 }
 
+// ---------- test your rules ----------
+// What is sent and what every answer means is in rule-tests.js; this part draws it. Nothing here runs without ?tests=on,
+// except that the elements are looked up.
+const tests = createRuleTests({
+  ...env,
+  now,
+  onChange: () => setState((st) => ({ tick: st.tick + 1 })),
+  onDown: () => flow.serverDown(),
+});
+const te = {
+  sides: $('sides'), check: $('side-check'), test: $('side-test'), checkLead: $('check-lead'), testLead: $('test-lead'),
+  fields: $('fields'), fieldText: $('field-text'), fieldExamples: $('field-examples'), fieldRules: $('field-rules'), shared: $('rules-shared'),
+  checkOnly: [$('field-text'), $('banner'), $('check-actions'), $('check-privacy'), $('band')], actions: $('test-actions'), down: $('test-down'), run: $('test-run'), hint: $('test-hint'),
+  count: $('ex-count'), clear: $('ex-clear'), list: $('ex-list'), fill: $('ex-fill'), fresh: $('ex-new'), text: $('ex-text'), len: $('ex-len'), msg: $('ex-msg'), full: $('ex-full'),
+  band: $('test-band'), head: $('test-head'), stop: $('test-stop'), sub: $('test-sub'), body: $('test-body'), act: $('test-act'), rows: $('test-rows'), say: $('test-say'),
+};
+const wide = window.matchMedia('(min-width: 1024px)');
+const texts = (st) => st.examples.map((e) => e.text);
+// The list as a click would read it: with the rule in an open field, and the one typed but not added.
+function rulesNow(st) {
+  const typed = st.editValue.trim();
+  const rules = st.editing !== null && typed && charCount(typed) <= MAX_RULE ? st.rules.map((r, i) => (i === st.editing ? typed : r)) : st.rules;
+  return addTyped({ rules, draft: st.draft });
+}
+
+// The order in the HTML is the order people see: in one column the rules come first.
+function placeRules() {
+  const first = state.side === 'test' && !wide.matches;
+  const before = first ? te.fieldExamples : null;
+  if (first ? te.fieldRules.nextElementSibling === before : !te.fieldRules.nextElementSibling) return;
+  const on = te.fieldRules.contains(document.activeElement) ? document.activeElement : null;
+  const at = on && typeof on.selectionStart === 'number' ? [on.selectionStart, on.selectionEnd, on.selectionDirection] : null;
+  te.fields.insertBefore(te.fieldRules, before);
+  if (!on) return;
+  on.focus({ preventScroll: true });
+  if (at) on.setSelectionRange(...at);
+}
+
+function fillOurs() {
+  if (isBusy(state)) return;
+  setState({ examples: OUR_EXAMPLES.map(([text, want]) => ({ text, want })), rules: OUR_RULES.slice(), draft: '', ruleMsg: null, exMsg: null, editing: null });
+}
+// Still the text and the rules of one of the saved examples: nothing of the visitor's own would be lost.
+const untouched = (st) => !st.draft && Object.keys(SAMPLES).some((k) => { const s = sample(k); return st.text === s.text && JSON.stringify(st.rules) === JSON.stringify(s.rules); });
+function showSide(side) {
+  if (side === state.side) return;
+  const first = side === 'test' && !state.opened, ours = first && untouched(state);
+  setState({ side, ...(side === 'test' ? { opened: true } : {}) });
+  placeRules();
+  if (ours) fillOurs();
+}
+
+function setExamples(examples) {
+  if (tests.phase() !== 'idle') return;
+  setState({ examples, exMsg: null });
+}
+function addExample(want) {
+  if (tests.phase() !== 'idle' || state.examples.length >= MAX_TEST_TEXTS) return;
+  const text = state.exDraft.trim();
+  const wrong = !text ? EXAMPLE_TEXT.empty : state.examples.some((e) => e.text === text) ? EXAMPLE_TEXT.twice : null;
+  // Too long: the red count says it.
+  if (wrong || charCount(text) > MAX_TEST_TEXT) setState({ exMsg: wrong });
+  else setState({ examples: state.examples.concat({ text, want }), exDraft: '', exMsg: null });
+  if (state.examples.length < MAX_TEST_TEXTS) goTo(te.text);
+  else te.list.querySelector('li:last-child button').focus({ preventScroll: true });
+}
+function removeExample(i) {
+  setExamples(state.examples.filter((_, j) => j !== i));
+  const left = te.list.querySelectorAll('[data-remove-example]');
+  (left[Math.min(i, left.length - 1)] || te.fill).focus({ preventScroll: true });
+}
+const flipExample = (i) => setExamples(state.examples.map((e, j) => (j === i ? { ...e, want: e.want === 'pass' ? 'flag' : 'pass' } : e)));
+
+// "Test my rules", "Test again" and "Try again".
+function runTest() {
+  if (tests.phase() !== 'idle' || !finishEdit()) return;
+  const read = readTest({ examples: state.examples, exampleDraft: state.exDraft, rules: state.rules, draft: state.draft });
+  if (read.problem === 'none') return setState({ exMsg: EXAMPLE_TEXT.none }, () => goTo(te.text));
+  if (read.problem === 'unmarked') return setState({ exMsg: EXAMPLE_TEXT.unmarked }, () => goTo(te.text));
+  if (read.problem === 'rule') return setState({ ruleMsg: read.ruleMsg }, () => goTo(el.ruleRow.hidden ? te.run : el.rule));
+  setState({ rules: read.rules, draft: read.draft, ruleMsg: null, exMsg: null });
+  tests.start({ texts: texts(state), rules: read.rules });
+  // Nothing needed to be sent: the answer is there already.
+  reveal(() => te.band);
+}
+function stopTest() {
+  tests.stop();
+  te.run.focus({ preventScroll: true });
+}
+
+let examplesKey = '';
+function renderExamples(st, locked) {
+  const full = st.examples.length >= MAX_TEST_TEXTS, count = exampleCount(st.exDraft);
+  setText(te.count, `${st.examples.length} of ${MAX_TEST_TEXTS}`);
+  te.clear.hidden = st.examples.length < 2;
+  te.clear.disabled = locked;
+  te.fill.hidden = st.examples.length > 0;
+  te.fill.disabled = locked || isBusy(st);
+  te.fresh.hidden = full;
+  te.full.hidden = !full;
+  if (te.text.value !== st.exDraft) te.text.value = st.exDraft;
+  te.text.readOnly = locked;
+  te.text.setAttribute('aria-invalid', String(!!st.exMsg || count.over));
+  te.len.classList.toggle('over', count.over);
+  te.len.setAttribute('aria-live', count.over ? 'polite' : 'off');
+  setText(te.len, count.text);
+  $('ex-pass').disabled = $('ex-flag').disabled = locked;
+  setText(te.msg, st.exMsg || '');
+  te.msg.hidden = !st.exMsg;
+  const key = JSON.stringify([st.examples, locked]);
+  if (key === examplesKey) return;
+  examplesKey = key;
+  const on = te.list.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  te.list.replaceChildren(...st.examples.map((e, i) => {
+    const li = make('li', 'ex');
+    const want = button('want', 'Should ', () => flipExample(i)), remove = button('remove', 'Remove', () => removeExample(i));
+    want.append(make('strong', '', e.want));
+    want.setAttribute('aria-label', `Should ${e.want}. Change it for: ${e.text}`);
+    want.dataset.want = String(i);
+    remove.setAttribute('aria-label', 'Remove example: ' + e.text);
+    remove.dataset.removeExample = String(i);
+    want.disabled = remove.disabled = locked;
+    li.append(make('p', 'ex-text', e.text), want, remove);
+    return li;
+  }));
+  if (on && on.want !== undefined) te.list.querySelector(`[data-want="${on.want}"]`)?.focus({ preventScroll: true });
+}
+
+// A row keeps its node for as long as its text is in the list, so a selected text is not lost while a test runs.
+const testRows = new Map();
+function renderRows(rows) {
+  const here = new Set(rows.map((r) => r.text));
+  testRows.forEach((row, text) => { if (!here.has(text)) { row.node.remove(); testRows.delete(text); } });
+  rows.forEach((r, i) => {
+    let row = testRows.get(r.text);
+    if (!row) testRows.set(r.text, (row = { node: make('li'), words: null, key: '' }));
+    const key = JSON.stringify(r), wrong = r.kind === 'wrong';
+    if (row.key !== key) {
+      row.key = key;
+      row.words ||= make('p', '', r.text);
+      row.words.className = wrong ? 'res-text' : 'ok-text';
+      row.node.className = wrong ? 'res' : 'ok ' + r.kind;
+      if (wrong) {
+        const side = make('div');
+        side.append(make('p', 'res-what', r.what), make('p', 'res-why', r.why));
+        row.node.replaceChildren(row.words, side);
+      } else row.node.replaceChildren(r.kind === 'right' ? tickMark() : make('span'), row.words, make('span', 'ok-note', r.note));
+    }
+    if (te.rows.children[i] !== row.node) te.rows.insertBefore(row.node, te.rows.children[i] || null);
+  });
+}
+function tickMark() {
+  const svg = document.createElementNS(SVG, 'svg'), path = document.createElementNS(SVG, 'path');
+  Object.entries({ class: 'pencil-mark', width: '22', height: '22', viewBox: '0 0 22 22', 'aria-hidden': 'true' }).forEach(([k, v]) => svg.setAttribute(k, v));
+  path.setAttribute('d', 'M3.5 12.2c1.7 1.5 3 3.2 4.2 5.3C10 11.9 13.3 7.3 18.6 3.6');
+  svg.append(path);
+  return svg;
+}
+
+function renderTests(st, busy) {
+  const testing = st.side === 'test', locked = tests.phase() !== 'idle';
+  te.sides.hidden = false;
+  te.check.setAttribute('aria-pressed', String(!testing));
+  te.test.setAttribute('aria-pressed', String(testing));
+  te.checkOnly.forEach((node) => { node.hidden = testing; });
+  te.checkLead.hidden = testing;
+  te.testLead.hidden = !testing;
+  te.fields.classList.toggle('testing', testing);
+  te.fieldExamples.hidden = !testing;
+  te.shared.hidden = !testing;
+  te.actions.hidden = !testing;
+
+  renderExamples(st, locked);
+
+  const down = st.info.server === 'down', said = down ? DOWN.head + DOWN.body : '';
+  if (te.down.textContent !== said) {
+    te.down.className = down ? 'box' : '';
+    te.down.replaceChildren(...(down ? [make('p', 'box-head', DOWN.head), make('p', 'box-body', DOWN.body)] : []));
+  }
+  const read = rulesNow(st), press = tests.button({ texts: texts(st), rules: read.rules, down, tooLong: read.tooLong, unmarked: !!st.exDraft.trim() });
+  setText(te.run, press.label);
+  te.run.setAttribute('aria-disabled', String(press.disabled));
+  setText(te.hint, press.line);
+
+  const message = tests.message(), view = tests.view(st.examples, st.rules), shown = message ? null : view;
+  te.band.hidden = !testing || !(message || view);
+  const head = message ? message.head : shown ? shown.head : '';
+  setText(te.head, head);
+  te.head.className = message ? (message.red ? 'test-head msg msg-red' : 'test-head msg') : 'test-head';
+  setText(te.sub, shown ? shown.sub : '');
+  te.stop.hidden = !(shown && shown.running);
+  te.body.hidden = !message;
+  setText(te.body, message ? message.body : '');
+  te.act.hidden = !message;
+  setText(te.act, message ? message.act.label : '');
+  te.act.dataset.act = message ? message.act.act : '';
+  renderRows(shown ? shown.rows : []);
+  // Only the heading is read out, never the seconds.
+  te.say.hidden = false;
+  setText(te.say, testing ? head : '');
+}
+
+function wireTests() {
+  te.check.addEventListener('click', () => showSide('check'));
+  te.test.addEventListener('click', () => showSide('test'));
+  te.text.addEventListener('input', () => setState({ exDraft: te.text.value, exMsg: null }));
+  $('ex-pass').addEventListener('click', () => addExample('pass'));
+  $('ex-flag').addEventListener('click', () => addExample('flag'));
+  te.clear.addEventListener('click', () => { setExamples([]); te.fill.focus({ preventScroll: true }); });
+  te.fill.addEventListener('click', () => { if (tests.phase() === 'idle') { fillOurs(); te.run.focus({ preventScroll: true }); } });
+  te.run.addEventListener('click', () => { if (te.run.getAttribute('aria-disabled') !== 'true') runTest(); });
+  te.stop.addEventListener('click', stopTest);
+  te.act.addEventListener('click', () => (te.act.dataset.act === 'stop' ? stopTest() : runTest()));
+  wide.addEventListener('change', placeRules);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) tests.shown(); });
+  window.addEventListener('pagehide', () => tests.pageLeaves());
+  window.addEventListener('pageshow', (e) => { if (e.persisted) tests.shown(); });
+}
+
 // ---------- counting visits ----------
 // What is sent, and what never is, is in notes.js.
 const counting = createSwitch({ location: window.location, history: window.history, storage: () => window.localStorage });
@@ -636,10 +896,10 @@ function start(check, more = {}) {
 function press(does, place) {
   const st = state;
   if (does === 'leave') { flow.leave(); return; }
-  if (isBusy(st) || !does || !guard.ready(place, does)) return;
-  const { text, rules, draft, textMsg, ruleMsg, field } = readForm(st);
+  if (isBusy(st) || !does || !guard.ready(place, does) || !finishEdit()) return;
+  const { text, rules, draft, textMsg, ruleMsg, field } = readForm(state);
   if (field) { setState({ rules, draft, textMsg, ruleMsg }, () => goTo(field === 'text' ? el.text : el.rule)); return; }
-  start({ text, rules, noSave: st.noSave, openRouter: does === 'or' }, { draft });
+  start({ text, rules, noSave: state.noSave, openRouter: does === 'or' }, { draft });
 }
 function explain() {
   if (state.phase !== 'missed') return;
@@ -690,7 +950,30 @@ function addRule() {
   else if (rules !== state.rules) setState({ rules, draft, ruleMsg: null });
 }
 function removeRule(i) {
-  setState((st) => { const rules = st.rules.filter((_, j) => j !== i); return { rules, ruleMsg: ruleMsgAfter(st, rules) }; });
+  setState((st) => {
+    const rules = st.rules.filter((_, j) => j !== i), at = st.editing;
+    return { rules, ruleMsg: ruleMsgAfter(st, rules), editing: at === null || at === i ? null : at > i ? at - 1 : at };
+  });
+}
+function focusEdit(i) {
+  const b = el.ruleList.querySelector(`[data-edit="${i}"]`);
+  if (b) b.focus({ preventScroll: true });
+}
+function startEdit(i) {
+  if (isBusy(state) || !finishEdit()) return;
+  setState({ editing: i, editValue: state.rules[i], ruleMsg: null }, () => goTo(el.ruleList.querySelector('.rule-edit')));
+}
+// "Done". An empty field keeps the old rule; one that is too long stays open. False: it couldn't be closed.
+function finishEdit() {
+  const i = state.editing;
+  if (i === null) return true;
+  const typed = state.editValue.trim();
+  if (charCount(typed) > MAX_RULE) {
+    setState({ ruleMsg: TEXT.longRule }, () => goTo(el.ruleList.querySelector('.rule-edit')));
+    return false;
+  }
+  setState({ editing: null, ruleMsg: null, rules: typed ? state.rules.map((r, j) => (j === i ? typed : r)) : state.rules });
+  return true;
 }
 
 // "Copied" only when it really was.
@@ -856,13 +1139,14 @@ function afterKeyboard(then) {
   v.addEventListener('resize', go);
   setTimeout(() => { late = true; go(); }, 500);
 }
-function reveal() {
+// other: what to bring into view instead of the check's result.
+function reveal(other) {
   afterKeyboard(() => {
-    const cli = state.view === 'cli', box = cli ? el.term : el.band;
+    const cli = state.view === 'cli', box = other ? other() : cli ? el.term : el.band;
     const r = box.getBoundingClientRect(), h = viewHeight();
     if (!r.height) return;
     // The card can still grow when the answer arrives, so it needs some room below.
-    const bottom = cli ? Math.max(r.bottom, Math.min(r.bottom + 160, r.top + parseFloat(getComputedStyle(box).maxHeight))) : r.bottom;
+    const bottom = box === el.term ? Math.max(r.bottom, Math.min(r.bottom + 160, r.top + parseFloat(getComputedStyle(box).maxHeight))) : r.bottom;
     const fits = r.top >= 0 && (bottom <= h + 1 || (bottom - r.top > h && r.top <= h * 0.2));
     if (!fits) glide(window.scrollY + r.top - 24);
   });
@@ -870,6 +1154,8 @@ function reveal() {
 // Goes to a field that needs fixing.
 function goTo(field) {
   field.focus({ preventScroll: true });
+  // A hidden field has no place to scroll to.
+  if (!field.getClientRects().length) return;
   const r = field.getBoundingClientRect();
   if (r.top < 48 || r.bottom > viewHeight()) glide(window.scrollY + r.top - 72);
 }
@@ -879,6 +1165,8 @@ function look() {
   const st = state;
   if (!st.play || st.seen) return;
   if (st.view === 'normal') {
+    // A hidden result has no height and would count as seen.
+    if (st.side === 'test') return;
     const r = el.band.getBoundingClientRect(), h = viewHeight(), shown = Math.min(r.bottom, h) - Math.max(r.top, 0);
     if (shown < Math.min(r.height, h) * 0.85) return;
   }
@@ -1041,6 +1329,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('pagehide', () => { flow.pageLeaves(); notes.closed(); });
 window.addEventListener('pageshow', (e) => { if (e.persisted) { flow.shown(); notes.shown(); } });
 $('count-again').addEventListener('click', countAgain);
+if (TESTS) wireTests();
 
 render();
 afterUpdate();
