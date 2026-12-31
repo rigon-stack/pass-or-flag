@@ -69,7 +69,7 @@
 <p id="ex-full" class="rules-full" hidden>10 examples is the most for one test. Remove one to add another.</p>
 </div>
 <div id="field-rules" class="field-rules">
-<div class="label-row"><h2 id="rules" class="label">Rules</h2><span id="rule-msg" class="alert" role="alert" hidden></span><span id="rule-count" class="count"></span></div>
+<div class="label-row"><h2 id="rules" class="label" tabindex="-1">Rules</h2><span id="rule-msg" class="alert" role="alert" hidden></span><span id="rule-count" class="count"></span></div>
 <ul id="rule-list" class="rule-list" aria-labelledby="rules"></ul>
 <div id="rule-row" class="rule-row"><input id="rule" type="text" aria-label="New rule" placeholder="Write another rule"><button type="button" id="add" class="add">Add rule</button></div>
 <p id="rules-full" class="rules-full" role="status"></p>
@@ -103,6 +103,7 @@
 <div class="test-in">
 <div class="test-top"><h2 id="test-head" class="test-head"></h2><button type="button" id="test-stop" class="add" hidden>Stop</button></div>
 <p id="test-sub" class="test-sub"></p>
+<button type="button" id="test-rules" class="add test-rules" hidden>Go to your rules</button>
 <p id="test-body" class="msg-body" hidden></p>
 <div class="msg-acts"><button type="button" id="test-act" class="try" data-kind="line" hidden></button></div>
 <ul id="test-rows" class="test-rows"></ul>

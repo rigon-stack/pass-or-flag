@@ -85,6 +85,9 @@ export function readTest({ examples, exampleDraft, rules, draft }) {
   return { problem, ruleMsg, rules: added.rules, draft: added.draft };
 }
 
+// "Go to your rules" under the result: only for a finished test with something to fix, never next to a message.
+export const offersRules = (message, view) => !message && !!view && !view.running && view.rows.some((r) => r.kind === 'wrong');
+
 /* ---------- the tests ---------- */
 
 // Runs one test at a time and keeps what is known. onChange(): something to draw changed. onDown(): our server is down.

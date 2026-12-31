@@ -368,7 +368,7 @@ test("a late answer of an old test changes nothing", async () => {
 /* ---------- words ---------- */
 
 test("the time to expect", () => {
-  const short = ["Lose 10 kg in a week, guaranteed!", "Talk to a doctor about your weight from home.", "You will look ten years younger after one visit.",
+  const short = ["Lose 10 kg in a week, guaranteed!", "Talk to a doctor about your weight from home.", "Clearer skin in 14 days.",
     "Only today! Order before midnight or miss out.", "A plan made for you, with support every week.", "Ask us anything. The first call is free."];
   assert.equal(R.duration(R.estimate(short, RULES)), "about 25 seconds");
   assert.equal(R.duration(R.estimate(Array(10).fill("x".repeat(500)), Array(8).fill("r"))), "about 3 minutes");
@@ -418,6 +418,34 @@ test("not all tested: said first, singular and plural, and never the sentence ab
   const wrong: Example[] = [{ ...EXAMPLES[0]!, want: "pass" }, { text: "New.", want: "pass" }, { text: "Newer.", want: "pass" }];
   assert.equal(s.view(wrong).sub, "2 examples weren't tested. Fix the rules above, then test again.");
   assert.equal(s.view([{ text: "New.", want: "pass" }]), null);
+});
+
+test('"Go to your rules": only for a finished test with a wrong answer, never next to a message', async () => {
+  const offered = (s: Sim) => R.offersRules(s.tests.message(), s.view());
+  assert.equal(offered(new Sim()), false);
+
+  const wrong = new Sim();
+  await wrong.done([flag(0), pass, pass]);
+  assert.equal(wrong.view().head, "2 of 3 right");
+  assert.equal(offered(wrong), true);
+
+  const right = new Sim();
+  await right.done([flag(0), pass, flag(1)]);
+  assert.equal(right.view().head, "3 of 3 right");
+  assert.equal(offered(right), false);
+
+  // A wrong answer is already on the page, but the test still runs.
+  const running = Object.assign(new Sim(), reads(ok({ results: [pass] })));
+  await running.run(EXAMPLES, RULES, 1000);
+  assert.equal(running.view().rows[0].kind, "wrong");
+  assert.equal(offered(running), false);
+
+  // A finished result with a wrong answer, then a test that ends in a message.
+  wrong.start = [{ status: 429, body: { error: "test_running" } }];
+  await wrong.run(EXAMPLES, ["another rule"]);
+  assert.equal(wrong.tests.message()?.head, "You already have a test running");
+  assert.equal(wrong.view(EXAMPLES, ["another rule"]).rows[0].kind, "wrong");
+  assert.equal(offered(wrong), false);
 });
 
 test("what a click reads: the first problem, and a typed rule counts", () => {
