@@ -217,7 +217,7 @@ html:not([data-view=cli]) #cli{display:none}
 .test-sub{margin:8px 0 0;max-width:66ch;font-size:18px;line-height:1.5;color:var(--quiet);text-wrap:pretty}
 .test-sub:empty{display:none}
 /* In one column the rules are far above the result. In two they are beside each other. */
-.test-rules{display:block;margin-top:6px}
+.test-rules{display:block;margin-top:20px}
 @media (min-width:1024px){.test-rules{display:none}}
 .test-rows{list-style:none;margin:30px 0 0;padding:0}
 .test-rows:empty{display:none}
