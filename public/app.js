@@ -4,7 +4,7 @@
 import { HELP, command, parse } from './cli.js';
 import { MAX_RULE, MAX_RULES, TEXT, addTyped, banner, charCount, checkAction, createFlow, createGuard, feedbackProblem, lines, notice, readForm, resultOf, ruleCount, sendFeedback, textCount } from './flow.js';
 import { arrivedFrom, createNotes, createSwitch } from './notes.js';
-import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, createRuleTests, exampleCount, readTest } from './rule-tests.js';
+import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, createRuleTests, exampleCount, offersRules, readTest } from './rule-tests.js';
 import { startTheme } from './theme-buttons.js';
 
 const root = document.documentElement;
@@ -26,7 +26,7 @@ const TESTS = new URLSearchParams(window.location.search).get('tests') === 'on';
 const OUR_EXAMPLES = [
   ['Lose 10 kg in a week, guaranteed!', 'flag'],
   ['Talk to a doctor about your weight from home.', 'pass'],
-  ['You will look ten years younger after one visit.', 'flag'],
+  ['Clearer skin in 14 days.', 'flag'],
   ['Only today! Order before midnight or miss out.', 'flag'],
   ['A plan made for you, with support every week.', 'pass'],
   ['Ask us anything. The first call is free.', 'pass'],
@@ -644,7 +644,7 @@ const te = {
   fields: $('fields'), fieldText: $('field-text'), fieldExamples: $('field-examples'), fieldRules: $('field-rules'), shared: $('rules-shared'),
   checkOnly: [$('field-text'), $('banner'), $('check-actions'), $('check-privacy'), $('band')], actions: $('test-actions'), down: $('test-down'), run: $('test-run'), hint: $('test-hint'),
   count: $('ex-count'), clear: $('ex-clear'), list: $('ex-list'), fill: $('ex-fill'), fresh: $('ex-new'), text: $('ex-text'), len: $('ex-len'), msg: $('ex-msg'), full: $('ex-full'),
-  band: $('test-band'), head: $('test-head'), stop: $('test-stop'), sub: $('test-sub'), body: $('test-body'), act: $('test-act'), rows: $('test-rows'), say: $('test-say'),
+  band: $('test-band'), head: $('test-head'), stop: $('test-stop'), sub: $('test-sub'), toRules: $('test-rules'), rulesHead: $('rules'), body: $('test-body'), act: $('test-act'), rows: $('test-rows'), say: $('test-say'),
 };
 const wide = window.matchMedia('(min-width: 1024px)');
 const texts = (st) => st.examples.map((e) => e.text);
@@ -821,6 +821,7 @@ function renderTests(st, busy) {
   te.head.className = message ? (message.red ? 'test-head msg msg-red' : 'test-head msg') : 'test-head';
   setText(te.sub, shown ? shown.sub : '');
   te.stop.hidden = !(shown && shown.running);
+  te.toRules.hidden = !offersRules(message, view);
   te.body.hidden = !message;
   setText(te.body, message ? message.body : '');
   te.act.hidden = !message;
@@ -842,6 +843,7 @@ function wireTests() {
   te.fill.addEventListener('click', () => { if (tests.phase() === 'idle') { fillOurs(); te.run.focus({ preventScroll: true }); } });
   te.run.addEventListener('click', () => { if (te.run.getAttribute('aria-disabled') !== 'true') runTest(); });
   te.stop.addEventListener('click', stopTest);
+  te.toRules.addEventListener('click', () => goTo(te.rulesHead));
   te.act.addEventListener('click', () => (te.act.dataset.act === 'stop' ? stopTest() : runTest()));
   wide.addEventListener('change', placeRules);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tests.shown(); });
