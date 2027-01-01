@@ -369,6 +369,11 @@ input.fb{height:52px;padding:0 16px}
 .cli-seg{white-space:pre-line;text-decoration-thickness:2px;text-underline-offset:0.25em;text-decoration-skip-ink:none}
 .cli-seg.mark{text-decoration:underline var(--red);text-decoration-thickness:2px}
 .nowrap{white-space:nowrap}
+/* A test's rows: a long line goes on under the text, not under the sign. Two spaces stay two. */
+.row-hang{display:flex;gap:1ch}
+.sign{flex:none;white-space:pre}
+.hang-text{min-width:0}
+.hang-text .cli-seg{white-space:pre-wrap}
 .cursor{display:inline-block;width:1ch;height:1.1em;margin-left:1ch;vertical-align:-0.2em;background:var(--text);animation:blink 1.1s steps(1) infinite}
 .aside{margin-left:3ch;font-weight:400;color:var(--quiet)}
 .row-code{margin:0;font-family:inherit;font-size:inherit;line-height:inherit;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -459,3 +459,142 @@ test("what a click reads: the first problem, and a typed rule counts", () => {
   assert.deepEqual(R.exampleCount("x".repeat(501)), { over: true, text: "1 character too long" });
   assert.deepEqual(R.exampleCount("abc"), { over: false, text: "497 characters left" });
 });
+
+/* ---------- how a test ended, and its rows in the CLI view ---------- */
+
+const T = await import(new URL("../public/cli-tests.js", import.meta.url).href);
+const OTHER = ["no kg", "no rush", "no doctors"];
+const said = (rows: Any[]) => rows.map((r) => (r.kind === "act" ? `[${r.label}]` : (r.sign ? `${r.sign} ` : "") + r.text));
+
+// One finished test, then a second one with a changed rule. ends: what createRuleTests said about the second.
+async function second(set: Partial<Sim>, ms: number, rules = OTHER, examples = EXAMPLES) {
+  const s = new Sim();
+  await s.done(RESULTS);
+  Object.assign(s, set);
+  const ends: Any[] = [];
+  s.tests.start({ texts: texts(examples), rules }, (ended: Any) => ends.push({ ...ended, rows: T.endRows(ended, s.tests.report(examples, rules)) }));
+  await s.tick(ms);
+  return { s, ends };
+}
+
+test("after an earlier test: done is said once, with the result of these lists", async () => {
+  const { s, ends } = await second({ read: [ok({ state: "done", results: [pass, flag(0), pass] })] }, 1000);
+  await s.tick(60_000);
+  assert.equal(ends.length, 1);
+  assert.equal(ends[0]!.how, "done");
+  assert.deepEqual(said(ends[0]!.rows).slice(0, 3), ["2 of 3 right", "✗ Ask a doctor.", '  Should pass, but it was flagged. Because of the rule "no doctors". It may be too strict for this text.']);
+});
+
+test('after an earlier test: Stop or "Leave the line" before the first answer gives "Stopped.", not the result from before', async () => {
+  for (const set of [{ read: [ok()] }, { start: [{ status: 202, body: state({ state: "waiting", place: 3, waitSeconds: 20 }) }], read: [ok({ state: "waiting", place: 3, waitSeconds: 20 })] }] as Partial<Sim>[]) {
+    const { s, ends } = await second(set, 1000);
+    s.tests.stop();
+    await s.tick(5000);
+    assert.deepEqual(ends.map((e) => [e.how, said(e.rows)]), [["stopped", ["Stopped."]]]);
+    // The page still shows the earlier result, which is why the CLI must not read it from there.
+    assert.equal(s.view(EXAMPLES, OTHER).head, "3 of 3 right");
+  }
+});
+
+test("after an earlier test: Stop after the first answer shows what is known, the rest as not tested", async () => {
+  // All rules are new, so nothing of the first test counts.
+  const { s, ends } = await second({ read: [ok({ results: [pass] })] }, 1000, ["a", "b", "c"]);
+  s.tests.stop();
+  assert.deepEqual(ends.map((e) => e.how), ["stopped"]);
+  assert.deepEqual(said(ends[0]!.rows), [
+    "0 of 1 right", "2 texts weren't tested.", "✗ Lose 10 kg.", "  Should flag, but it passed. None of your rules caught this. Make a rule wider, or add a new one.",
+    "– not tested  Ask a doctor.", "– not tested  Order today!", "[Edit this command]",
+  ]);
+});
+
+test("after an earlier test: our server is down", async () => {
+  const { s, ends } = await second(post(503, { error: "server_down" }), 0);
+  assert.equal(s.downs, 1);
+  assert.deepEqual(ends.map((e) => [e.how, said(e.rows)]), [["down", ["Our server is down, so rules can't be tested right now.", "You can still check one text at a time with check."]]]);
+});
+
+const CLI_MESSAGES: Record<string, [string, boolean, string]> = {
+  "You've used your 10 tests for this hour": ["used", false, "You can test again at {time}. Checking a single text still works."],
+  "You already have a test running": ["open", false, "It may be in another tab, or one you just left. Wait half a minute, then try again."],
+  "Many people are checking right now": ["busy", false, "Try again around {time}."],
+  "Our server stopped during your test": ["stopped", true, "The test isn't finished. Try again in a few minutes."],
+  "Your test stopped": ["background", false, "The page was in the background for too long."],
+  "This test took too long, so we stopped it": ["toolong", true, "Try again, or use fewer or shorter texts."],
+  "You're offline": ["offline", true, "Check your internet connection, then try again."],
+  "Something on our side is broken": ["ours", true, "We can't test rules right now. Try again in a few minutes."],
+};
+
+test("after an earlier test: every message, with its heading, its shorter text and Try again", async () => {
+  for (const [name, set, ms, head] of CASES) {
+    const { ends } = await second(set, ms);
+    const [kind, red, body] = CLI_MESSAGES[head]!;
+    assert.equal(ends.length, 1, name);
+    assert.deepEqual([ends[0]!.how, ends[0]!.kind], ["message", kind], name);
+    const [title, under, button] = ends[0]!.rows;
+    assert.deepEqual([title.text, title.tone, button.label, button.does], [`${head}.`, red ? "red" : "text", "Try again", "test-again"], name);
+    assert.match(under.text, new RegExp(`^${body.replace(/[.?]/g, "\\$&").replace("{time}", "\\d\\d:\\d\\d( [AP]M)?")}$`), name);
+  }
+});
+
+test("a rule removed during the test: the result is still about the rules of the command", async () => {
+  const s = Object.assign(new Sim(), reads("later"));
+  const ends: Any[] = [];
+  s.tests.start({ texts: texts(EXAMPLES), rules: RULES }, (ended: Any) => ends.push({ ...ended, report: s.tests.report(EXAMPLES, RULES) }));
+  await s.tick(1000);
+  await s.answer(ok({ state: "done", results: RESULTS }));
+  // The page moves on to the list as it is now.
+  assert.equal(s.view(EXAMPLES, RULES.slice(1)).head, "2 of 3 right");
+  assert.equal(said(T.endRows(ends[0]!, ends[0]!.report))[0], "3 of 3 right");
+  assert.equal(said(T.endRows(ends[0]!, s.tests.report(EXAMPLES, RULES)))[0], "3 of 3 right");
+});
+
+test("a test with nothing to send ends inside start, once", async () => {
+  const s = new Sim();
+  await s.done(RESULTS);
+  const ends: string[] = [];
+  s.tests.start({ texts: texts(EXAMPLES), rules: RULES }, (ended: Any) => ends.push(ended.how));
+  assert.deepEqual(ends, ["done"]);
+  await s.tick(60_000);
+  s.tests.stop();
+  assert.deepEqual(ends, ["done"]);
+  assert.equal(s.of("POST").length, 1);
+});
+
+test("CLI rows while it waits and runs", async () => {
+  const s = Object.assign(new Sim(), reads(ok(), ok({ results: [flag(0)], secondsLeft: 15 })));
+  await s.run(EXAMPLES, RULES, 2000);
+  assert.deepEqual(said(T.runningRows(s.tests.progress())), ["Testing 2 of 3", "About 15 seconds left.", "[Stop]"]);
+  s.tests.stop();
+  assert.equal(s.tests.progress(), null);
+  assert.deepEqual(said(T.runningRows({ head: "Testing 1 of 3", left: "", line: null })), ["Testing 1 of 3", "[Stop]"]);
+  assert.deepEqual(said(T.runningRows({ head: "", left: "", line: { place: 2, waitSeconds: 40 } })),
+    ["You're number 2 in line.", "About 40 seconds. Your test starts by itself, so keep this page open.", "[Leave the line]"]);
+});
+
+test("CLI rows of a result: wrong first, then right, then not tested; no Fixed; cut at 120", () => {
+  const long = "x".repeat(121), just = "y".repeat(120);
+  const report = [
+    { text: just, kind: "right", is: "flag" },
+    { text: "Ask us\nanything.", kind: "open" },
+    { text: long, kind: "wrong", what: "Should flag, but it passed", why: "Why." },
+    { text: long + "!", kind: "right", is: "pass" },
+  ];
+  const rows = T.endRows({ how: "done" }, report);
+  assert.deepEqual(said(rows), [
+    "2 of 3 right", "1 text wasn't tested.", `✗ ${long}`, "  Should flag, but it passed. Why.",
+    `✓ flag  ${just}`, `✓ pass  ${"x".repeat(120)}…`, "– not tested  Ask us anything.", "[Edit this command]",
+  ]);
+  assert.deepEqual([rows[0]!.bold, rows[2]!.tone, rows[3]!.tone, rows[6]!.tone], [true, "red", "quiet", "quiet"]);
+  const right = T.endRows({ how: "done" }, [{ text: "a", kind: "right", is: "pass" }]);
+  assert.deepEqual(said(right), ["1 of 1 right", "✓ pass  a"]);
+});
+
+test('a CLI result never says "Fixed"', async () => {
+  const s = new Sim();
+  await s.done([pass, pass, pass]);
+  const rules = ["no weight"];
+  await s.done([flag(0), pass, flag(0)], EXAMPLES, rules);
+  assert.ok(s.view(EXAMPLES, rules).rows.some((r: Any) => r.note === "Fixed"));
+  const rows = T.endRows({ how: "done" }, s.tests.report(EXAMPLES, rules));
+  assert.doesNotMatch(said(rows).join("\n"), /Fixed/);
+});

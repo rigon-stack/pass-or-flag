@@ -1,10 +1,11 @@
 // The page: one shared state for the Normal and the CLI view. What an answer means and what it says is in flow.js; this
 // file draws it. Everything a visitor types and everything the API returns is put in the page as text (textContent and
 // text nodes), never as HTML.
-import { HELP, command, parse } from './cli.js';
+import { downRows, endRows, runningRows } from './cli-tests.js';
+import { command, fullCommand, helpLines, parse, testCommand } from './cli.js';
 import { MAX_RULE, MAX_RULES, TEXT, addTyped, banner, charCount, checkAction, createFlow, createGuard, feedbackProblem, lines, notice, readForm, resultOf, ruleCount, sendFeedback, textCount } from './flow.js';
 import { arrivedFrom, createNotes, createSwitch } from './notes.js';
-import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, createRuleTests, exampleCount, offersRules, readTest } from './rule-tests.js';
+import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, OUR_EXAMPLES, OUR_RULES, createRuleTests, exampleCount, offersRules, readTest } from './rule-tests.js';
 import { startTheme } from './theme-buttons.js';
 
 const root = document.documentElement;
@@ -21,17 +22,6 @@ const env = {
 const now = () => Date.now();
 // "Test your rules" is hidden from visitors until it goes live. This one line decides it; to go live, make it true.
 const TESTS = new URLSearchParams(window.location.search).get('tests') === 'on';
-
-// What "Test your rules" starts with, when the visitor wrote nothing of their own.
-const OUR_EXAMPLES = [
-  ['Lose 10 kg in a week, guaranteed!', 'flag'],
-  ['Talk to a doctor about your weight from home.', 'pass'],
-  ['Clearer skin in 14 days.', 'flag'],
-  ['Only today! Order before midnight or miss out.', 'flag'],
-  ['A plan made for you, with support every week.', 'pass'],
-  ['Ask us anything. The first call is free.', 'pass'],
-];
-const OUR_RULES = ['Must not promise weight loss', 'Must not push people to buy right now', 'Must not name a medicine'];
 
 const CURL = `curl https://passorflag.com/check \\
 -H "Authorization: Bearer YOUR_API_KEY" \\
@@ -79,10 +69,14 @@ const act = (label, does, o) => row('', { kind: 'act', label, does, since: does 
 const intro = () => [quiet('Checks a text against your own rules. Answers pass or flag, with the reasons.'), quiet('Type help, or click a command below.')];
 // Browsers may break a line after "--". These keep --rule whole: in the output with a span, in the prompt with
 // an invisible word joiner after each dash, removed again when the command is read.
+const OPTIONS = ['rule', 'no-save', 'openrouter'].concat(TESTS ? ['flag', 'pass'] : []).join('|');
+const SPLIT = new RegExp(`(--(?:${OPTIONS}))`), WHOLE = new RegExp(`^--(?:${OPTIONS})$`);
+// The first letters of the options.
+const DASHES = TESTS ? /--(?=[rnofp])/g : /--(?=[rno])/g;
 function pieces(segs) {
-  return segs.flatMap(([t, m]) => t.split(/(--rule|--no-save|--openrouter)/).filter(Boolean).map((p) => ({ t: p, nowrap: /^--(rule|no-save|openrouter)$/.test(p), mark: !!m })));
+  return segs.flatMap(([t, m]) => t.split(SPLIT).filter(Boolean).map((p) => ({ t: p, nowrap: WHOLE.test(p), mark: !!m })));
 }
-function joined(s) { return s.replace(/--(?=[rno])/g, '-\u2060-\u2060'); }
+function joined(s) { return s.replace(DASHES, '-\u2060-\u2060'); }
 function plain(s) { return s.replace(/\u2060/g, '').replace(/\n/g, ' '); }
 
 // For long texts only the sentences with an underline are printed, each with its own reasons.
@@ -146,6 +140,19 @@ function relive(rows, fresh, live = true) {
   const to = at < 0 ? rest.length : at;
   return rest.slice(0, to).concat(next, rest.slice(to));
 }
+// The rows of a test have a marker of their own, test: its number, so a check and a test each change only their own.
+function retest(rows, test, fresh) {
+  const at = rows.findIndex((r) => r.test === test), old = rows.filter((r) => r.test === test), rest = rows.filter((r) => r.test !== test);
+  const next = fresh.map((r, i) => (old[i] && sameRow(old[i], r) ? old[i] : r));
+  const to = at < 0 ? rest.length : at;
+  return rest.slice(0, to).concat(next, rest.slice(to));
+}
+const TONES = { text: 'var(--text)', quiet: QUIET, red: RED };
+// A row of cli-tests.js as a row of the output. lists: what its buttons run or write again.
+function testRow({ text = '', tone = 'text', ...r }, test, lists) {
+  return row(text, { ...r, color: TONES[tone], test, ...(r.kind === 'act' ? { lists, since: r.does === 'test-again' ? now() : -Infinity } : {}) });
+}
+const commandRow = (rows, line) => row(line, { kind: 'cmd', gap: rows.length ? 24 : 0 });
 // A new command. What the last check showed stays, without what was still going on.
 function log(st, line, rows) {
   const before = st.rows.filter((r) => !(r.live && (r.passing || r.cursor))).map((r) => (r.live ? { ...r, live: false } : r));
@@ -210,7 +217,7 @@ let state = {
   view: root.getAttribute('data-view') === 'cli' ? 'cli' : 'normal', status: 'done', phase: '', missedOpen: false, ref: null, notice: '', data: {}, slow: false, provider: 'own', saved: false,
   res: null, last: null, before: null, after: [], textMsg: null, ruleMsg: null, hold: 0, text: '', rules: [], noSave: false, info: { server: null, left: null, limit: null, resetsAt: null },
   draft: '', copied: false, open: false, clip: 0, gaps: [], plan: [], rows: intro(), input: '', hist: [], at: 0,
-  side: 'check', opened: false, examples: [], exDraft: '', exMsg: null, editing: null, editValue: '', tick: 0,
+  side: 'check', opened: false, lastTest: null, examples: [], exDraft: '', exMsg: null, editing: null, editValue: '', tick: 0,
   run: 0, play: false, seen: false, leaving: '', vw: root.clientWidth || window.innerWidth || 1440,
 };
 state = { ...state, ...example(state, 'ad', 'example healthcare') };
@@ -601,11 +608,19 @@ function rowNode(r) {
   }
   if (r.kind === 'code') return make('pre', 'row-code', r.segs[0][0]);
   if (r.kind === 'copy') return button('cli-button copy', 'Copy', copy);
-  if (r.kind === 'act') return button('cli-button', r.label, () => pressRow(r));
-  const div = make('div', 'row');
+  if (r.kind === 'act') {
+    const b = button('cli-button', r.label, () => pressRow(r));
+    if (r.gap) b.style.marginTop = r.gap + 'px';
+    return b;
+  }
+  const div = make('div', r.sign ? 'row row-hang' : 'row');
   Object.assign(div.style, { marginTop: r.gap + 'px', paddingLeft: r.pad + 'ch', color: r.color, fontWeight: r.bold ? '700' : '400' });
   if (r.silent) div.setAttribute('aria-live', 'off');
-  segSpans(div, r.segs);
+  if (r.sign) {
+    const words = make('span', 'hang-text');
+    segSpans(words, r.segs);
+    div.append(make('span', 'sign', r.sign), words);
+  } else segSpans(div, r.segs);
   if (r.cursor) { const c = make('span', 'cursor'); c.setAttribute('aria-hidden', 'true'); div.append(c); }
   if (r.aside) div.append(make('span', 'aside', r.aside));
   return div;
@@ -622,11 +637,13 @@ function renderCli(st, busy) {
     if (r.kind === 'text') node.style.animation = st.play && r.run === st.run ? `appear${st.run % 2} 250ms ${EASE} backwards` : 'none';
     if (el.log.children[i] !== node) el.log.insertBefore(node, el.log.children[i] || null);
   });
-  el.prompt.classList.toggle('busy', busy);
-  el.cmd.readOnly = busy;
+  // A test locks the prompt like a check does.
+  const locked = busy || tests.phase() !== 'idle';
+  el.prompt.classList.toggle('busy', locked);
+  el.cmd.readOnly = locked;
   const shown = joined(st.input);
   if (el.cmd.value !== shown) el.cmd.value = shown;
-  el.quick.forEach((b) => { b.disabled = busy; });
+  el.quick.forEach((b) => { b.disabled = locked; });
   if (lost) typeAgain();
 }
 
@@ -636,9 +653,70 @@ function renderCli(st, busy) {
 const tests = createRuleTests({
   ...env,
   now,
-  onChange: () => setState((st) => ({ tick: st.tick + 1 })),
-  onDown: () => flow.serverDown(),
+  onChange: drawTest,
+  onDown: () => { flow.serverDown(); toEnd(true); },
 });
+// The test that is being written into the CLI output: { id, lists, ended, report }. null once its result is there, which
+// never changes after that.
+let writing = null, testCount = 0;
+function drawTest() {
+  setState((st) => {
+    const next = { tick: st.tick + 1 }, run = writing;
+    if (!run) return next;
+    if (run.ended) writing = null;
+    const fresh = run.ended ? endRows(run.ended, run.report) : runningRows(tests.progress());
+    return { ...next, rows: retest(st.rows, run.id, fresh.map((r) => testRow(r, run.id, run.lists))) };
+  }, () => toEnd(true));
+}
+// Starts a test for both views: its command goes into the CLI output first, as it can end at once.
+function launch(lists) {
+  const run = (writing = { id: ++testCount, lists, ended: null, report: null });
+  setState((st) => ({ lastTest: lists, rows: st.rows.concat(commandRow(st.rows, testCommand(lists, true))) }), () => toEnd(true));
+  tests.start({ texts: lists.examples.map((e) => e.text), rules: lists.rules }, (ended) => {
+    run.ended = ended;
+    // About the rules of this command, and taken now: the page can move on to other rules.
+    run.report = tests.report(lists.examples, lists.rules);
+  });
+}
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+// Lists as the prompt can hold them: line breaks in a text become spaces, as for a check.
+const forPrompt = ({ examples, rules }) => ({ examples: examples.map((e) => ({ ...e, text: oneLine(e.text) })), rules });
+// A text that comes back from the prompt keeps the line breaks it has in the list, so its answers still count.
+function asListed(examples) {
+  const left = state.examples.map((e) => e.text);
+  return examples.map((e) => {
+    const at = left.findIndex((t) => oneLine(t) === oneLine(e.text));
+    return at < 0 ? e : { ...e, text: left.splice(at, 1)[0] };
+  });
+}
+// With tests on, the last command decides which side the Normal view shows.
+function toSide(side) {
+  if (!TESTS || state.side === side) return;
+  setState({ side });
+  placeRules();
+}
+// "test" and "example test", typed or from "Try again". It fills the lists both views share. base: what the command
+// changes in the prompt.
+function startTest(lists, base = {}) {
+  toSide('test');
+  setState({ ...base, examples: lists.examples, rules: lists.rules, opened: true, exMsg: null, ruleMsg: null, editing: null });
+  // Our server is down: nothing is sent.
+  if (state.info.server === 'down') setState((st) => ({ rows: st.rows.concat(commandRow(st.rows, testCommand(lists, true)), downRows().map((r) => testRow(r))) }));
+  else launch(lists);
+  toEnd();
+  typeAgain();
+  reveal();
+}
+// "Edit this command": the full command in the prompt, ready to change.
+function editTest(lists) {
+  // Written out also for our own lists: "example test" has nothing to edit.
+  setState({ input: fullCommand(forPrompt(lists)) }, () => {
+    toEnd();
+    // Also on a touch screen: the click asks to type.
+    goTo(el.cmd);
+    el.cmd.setSelectionRange(el.cmd.value.length, el.cmd.value.length);
+  });
+}
 const te = {
   sides: $('sides'), check: $('side-check'), test: $('side-test'), checkLead: $('check-lead'), testLead: $('test-lead'),
   fields: $('fields'), fieldText: $('field-text'), fieldExamples: $('field-examples'), fieldRules: $('field-rules'), shared: $('rules-shared'),
@@ -670,7 +748,7 @@ function placeRules() {
 
 function fillOurs() {
   if (isBusy(state)) return;
-  setState({ examples: OUR_EXAMPLES.map(([text, want]) => ({ text, want })), rules: OUR_RULES.slice(), draft: '', ruleMsg: null, exMsg: null, editing: null });
+  setState({ examples: OUR_EXAMPLES.slice(), rules: OUR_RULES.slice(), draft: '', ruleMsg: null, exMsg: null, editing: null });
 }
 // Still the text and the rules of one of the saved examples: nothing of the visitor's own would be lost.
 const untouched = (st) => !st.draft && Object.keys(SAMPLES).some((k) => { const s = sample(k); return st.text === s.text && JSON.stringify(st.rules) === JSON.stringify(s.rules); });
@@ -711,7 +789,7 @@ function runTest() {
   if (read.problem === 'unmarked') return setState({ exMsg: EXAMPLE_TEXT.unmarked }, () => goTo(te.text));
   if (read.problem === 'rule') return setState({ ruleMsg: read.ruleMsg }, () => goTo(el.ruleRow.hidden ? te.run : el.rule));
   setState({ rules: read.rules, draft: read.draft, ruleMsg: null, exMsg: null });
-  tests.start({ texts: texts(state), rules: read.rules });
+  launch({ examples: state.examples, rules: read.rules });
   // Nothing needed to be sent: the answer is there already.
   reveal(() => te.band);
 }
@@ -834,6 +912,11 @@ function renderTests(st, busy) {
 }
 
 function wireTests() {
+  el.quick.forEach((b) => { b.hidden = false; });
+  document.querySelector('.cli-lead').textContent = 'Check a text, or test your rules on texts where you know the right answer.';
+  // Added here, not hidden in the HTML: a text split in two is drawn a little differently, also while hidden.
+  const small = document.querySelector('.privacy-cli').firstChild;
+  small.textContent = small.textContent.replace('after 90 days.', "after 90 days. Texts you test aren't saved.");
   te.check.addEventListener('click', () => showSide('check'));
   te.test.addEventListener('click', () => showSide('test'));
   te.text.addEventListener('input', () => setState({ exDraft: te.text.value, exMsg: null }));
@@ -910,24 +993,36 @@ function explain() {
 }
 // The buttons in the CLI output.
 function pressRow(r) {
+  // During a test only "Stop" and the buttons of a running check do something.
+  const free = !isBusy(state) && tests.phase() === 'idle';
   if (r.does === 'leave') flow.leave();
   else if (r.does === 'explain') explain();
-  else if (!isBusy(state) && now() - r.since >= 1000) start({ ...r.check, noSave: state.noSave, openRouter: r.does === 'or' });
+  else if (r.does === 'test-stop') tests.stop();
+  else if (r.does === 'test-edit') { if (free) editTest(r.lists); return; }
+  else if (free && now() - r.since >= 1000) {
+    if (r.does === 'test-again') startTest(r.lists);
+    else { toSide('check'); start({ ...r.check, noSave: state.noSave, openRouter: r.does === 'or' }); }
+  }
   typeAgain();
 }
 
 // Runs one CLI command.
 function run(line) {
   const st = state, cmd = line.trim();
-  if (isBusy(st)) return;
+  if (isBusy(st) || tests.phase() !== 'idle') return;
   if (!cmd) { setState({ input: '' }); return; }
-  const base = { input: '', hist: st.hist.concat(cmd), at: st.hist.length + 1 }, c = parse(cmd, st.noSave);
+  const base = { input: '', hist: st.hist.concat(cmd), at: st.hist.length + 1 }, c = parse(cmd, st.noSave, TESTS);
   const show = (next) => setState({ ...base, ...next }, () => { toEnd(); typeAgain(); reveal(); });
-  if (c.error) return show({ rows: log(st, c.shown || cmd, [row(c.error, { color: RED })]) });
+  // A mistake in a test has the empty line that a test's output has.
+  if (c.error) return show({ rows: log(st, c.shown || cmd, [row(c.error, { color: RED, gap: TESTS && /^test(\s|$)/i.test(cmd) ? 24 : 0 })]) });
   if (c.name === 'clear') { setState({ ...base, rows: [] }, typeAgain); return; }
-  if (c.name === 'help') return show({ rows: log(st, cmd, HELP.map(([a, b]) => row(b, { kind: 'help', name: a, pad: 2 }))) });
+  if (c.name === 'help') return show({ rows: log(st, cmd, helpLines(TESTS).map(([a, b]) => row(b, { kind: 'help', name: a, pad: 2 }))) });
   if (c.name === 'curl') return show({ rows: log(st, cmd, [row(CURL, { kind: 'code' }), row('', { kind: 'copy' })]) });
-  if (c.name === 'example') { flow.cancel(); notes.example(CLI_NAME[c.key]); return show(example(st, c.key, cmd)); }
+  // No visit note for a test.
+  if (c.name === 'test') return startTest({ examples: asListed(c.examples), rules: c.rules }, base);
+  if (c.name === 'example' && c.key === 'test') return startTest({ examples: OUR_EXAMPLES.slice(), rules: OUR_RULES.slice() }, base);
+  toSide('check');
+  if (c.name === 'example') { flow.cancel(); notes.example(CLI_NAME[c.key]); return show(example(state, c.key, cmd)); }
   // Our server is down. Nothing is sent before the visitor has said that it may go to OpenRouter.
   if (st.info.server === 'down' && (!c.openRouter || !checkAction(st.info))) {
     const next = { ...st, noSave: c.noSave };
@@ -1014,7 +1109,15 @@ function show(view, then) {
     const next = { view, leaving: '' }, last = st.last;
     const changed = st.text.trim() !== last.text || st.rules.join('\n') !== last.rules.join('\n');
     // If the text or rules changed since the last check, the prompt holds the command for them, not yet run.
-    if (view === 'cli' && !isBusy(st)) next.input = changed && st.text.trim() ? command({ text: st.text.replace(/\s+/g, ' ').trim(), rules: st.rules, noSave: st.noSave }) : '';
+    if (view !== 'cli' || isBusy(st)) return next;
+    if (TESTS && st.side === 'test') {
+      const lists = { examples: st.examples, rules: st.rules };
+      const fresh = tests.phase() === 'idle' && st.examples.length && JSON.stringify(lists) !== JSON.stringify(st.lastTest);
+      next.input = fresh ? testCommand(forPrompt(lists)) : '';
+      // In the history too, so the arrow up brings it back.
+      if (fresh && st.hist.at(-1) !== next.input) next.hist = st.hist.concat(next.input);
+      if (fresh) next.at = (next.hist || st.hist).length;
+    } else next.input = changed && st.text.trim() ? command({ text: st.text.replace(/\s+/g, ' ').trim(), rules: st.rules, noSave: st.noSave }) : '';
     return next;
   }, () => { if (view === 'cli') { toEnd(); typeAgain(); } if (then) then(); });
   if (still.matches) { swap(); return; }
@@ -1087,7 +1190,7 @@ function onCmdInput() {
 }
 function onCmdKey(e) {
   const st = state;
-  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); run(st.input); } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && st.hist.length) {
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); run(st.input); } else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && st.hist.length && tests.phase() === 'idle') {
     e.preventDefault();
     const at = Math.min(st.hist.length, Math.max(0, st.at + (e.key === 'ArrowUp' ? -1 : 1)));
     setState({ at, input: st.hist[at] || '' }, () => { el.cmd.setSelectionRange(el.cmd.value.length, el.cmd.value.length); });

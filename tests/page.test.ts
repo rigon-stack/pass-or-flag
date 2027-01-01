@@ -166,6 +166,8 @@ test('"Test your rules" is hidden in the HTML until app.js shows it', async () =
   const html = await readFile(new URL("index.html", PUBLIC), "utf8");
   assert.match(html, /<div id="sides"[^>]* hidden>/);
   for (const id of ["test-lead", "field-examples", "rules-shared", "test-actions", "test-band", "test-say"]) assert.match(html, new RegExp(`id="${id}"[^>]* hidden>`), id);
+  // The same in the CLI view.
+  assert.match(html, /<button type="button" data-run="example test" hidden>example test<\/button>/);
 });
 
 test("the three drafts are Flag, Flag, Pass", async () => {
@@ -183,6 +185,7 @@ test("the page's files are served with their types", async () => {
     ["/app.js", /javascript/],
     ["/flow.js", /javascript/],
     ["/rule-tests.js", /javascript/],
+    ["/cli-tests.js", /javascript/],
     ["/fonts/courier-prime-700-latin.woff2", /^font\/woff2/],
     ["/icon.svg", /^image\/svg\+xml/],
   ] as const) {

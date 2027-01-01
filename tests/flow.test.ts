@@ -538,3 +538,102 @@ test("the command line reads checks, options and mistakes", () => {
   const check = { text: 'say "hi"', rules: ['no "x"'], noSave: true, openRouter: true };
   assert.deepEqual(p(C.command(check)), { name: "check", ...check });
 });
+
+/* ---------- the command line: test of rules ---------- */
+
+const R = await load("rule-tests.js");
+const readLine = (line: string, ticked = false) => C.parse(line, ticked, true);
+const example = (text: string, want: "flag" | "pass") => ({ text, want });
+const OURS = { examples: R.OUR_EXAMPLES, rules: R.OUR_RULES };
+
+test("test: the options in any order, unquoted words joined, empty ones dropped", () => {
+  assert.deepEqual(readLine('test --pass "fine" --rule no kg --flag "Lose 10 kg" --rule "be kind" --flag Buy now --rule "" --pass ""'), {
+    name: "test",
+    examples: [example("fine", "pass"), example("Lose 10 kg", "flag"), example("Buy now", "flag")],
+    rules: ["no kg", "be kind"],
+  });
+  // The ticked box is about a check, not a test.
+  assert.equal(readLine('test --rule a --flag b', true).name, "test");
+});
+
+test("test: curly quotes, long dashes, and a quoted option is only text", () => {
+  assert.deepEqual(readLine("test —rule “no kg” —flag “Lose 10 kg” –pass ‘ok then’"), { name: "test", examples: [example("Lose 10 kg", "flag"), example("ok then", "pass")], rules: ["no kg"] });
+  assert.deepEqual(readLine('test --rule "--flag" --flag "--pass" --pass "--no-save" --pass "--openrouter"'), {
+    name: "test", rules: ["--flag"], examples: [example("--pass", "flag"), example("--no-save", "pass"), example("--openrouter", "pass")],
+  });
+});
+
+test("test: every mistake, in this order", () => {
+  const texts = (n: number) => Array.from({ length: n }, (_, i) => ` --flag t${i}`).join("");
+  const long = "x".repeat(520);
+  for (const [line, error] of [
+    ['test --no-save "a', "Close the quote at the end."],
+    ["test x --openrouter --no-save", "The texts of a test are never saved, so test doesn't need --no-save."],
+    ["test x --openrouter", "Rules are only tested on our server, so --openrouter doesn't work with test."],
+    ['test "Lose 10 kg" --flag b', "Put --flag or --pass in front of each text."],
+    ["test", "Add at least one rule with --rule."],
+    ['test --rule "" --flag a', "Add at least one rule with --rule."],
+    ['test --rule a --flag ""', "Add at least one text with --flag or --pass."],
+    [`test${" --rule r".repeat(9)}${texts(12)}`, "Use up to 10 texts. You have 12."],
+    [`test${" --rule r".repeat(9)} --flag ${long}`, "Use up to 8 rules. You have 9."],
+    [`test --rule ${long} --flag a --pass b --flag ${long}`, "Text 3 is 20 characters too long. The limit is 500."],
+    [`test --rule a --flag ${"x".repeat(501)}`, "Text 1 is 1 character too long. The limit is 500."],
+    [`test --rule ${long} --flag a --flag a`, "Keep each rule to 500 characters or fewer."],
+    ["test --rule a --flag one --pass two --flag three --pass one", "Text 4 is there twice."],
+    ["test --rule a --flag one --flag one", "Text 2 is there twice."],
+  ] as const) assert.equal(readLine(line).error, error, line.slice(0, 80));
+  assert.equal(readLine("example tests").error, "Choose an example: healthcare, support, product or test.");
+});
+
+test("test: a mistake in a long command shows the short one, with everything that was typed", () => {
+  assert.equal(readLine("test --rule a").shown, undefined);
+  const { shown } = readLine(`test "${"s".repeat(700)}" --rule a --flag "${"f".repeat(700)}" --no-save`);
+  assert.equal(shown, `test ${"s".repeat(60)}… --rule "a" --flag "${"f".repeat(60)}…" --no-save`);
+});
+
+test('with tests off there is no "test" and no "example test"', () => {
+  for (const tests of [undefined, false]) {
+    assert.deepEqual(C.parse('test --rule a --flag b', false, tests), { error: "Unknown command: test. Type help." });
+    assert.deepEqual(C.parse("example test", false, tests), { error: "Choose an example: healthcare, support or product." });
+  }
+  assert.deepEqual(readLine("example test"), { name: "example", key: "test" });
+  assert.ok(!C.helpLines(false).some(([a]: string[]) => /test|--flag|--pass/.test(a!)));
+  const names = C.helpLines(true).map(([a]: string[]) => a);
+  assert.deepEqual(names.slice(2, 8), ["--openrouter", 'test --rule "rule"', '--flag "text"', '--pass "text"', "example healthcare", "example test"]);
+  assert.deepEqual(names.filter((n: string) => !/test|--flag|--pass/.test(n)), C.helpLines(false).map(([a]: string[]) => a));
+});
+
+test("the written test command reads back to the same lists", () => {
+  const lists = {
+    rules: ['no "cure"', "ends in a backslash \\", "--flag"],
+    examples: [example('say "hi" to "us"', "pass"), example('a \\" b', "flag"), example("C:\\", "pass"), example("two\nlines", "flag")],
+  };
+  const line = C.testCommand(lists);
+  assert.ok(line.startsWith('test --rule "no \\"cure\\"" --rule '));
+  assert.deepEqual(readLine(line), { name: "test", ...lists });
+});
+
+test('exactly our examples and rules are written as "example test"', () => {
+  assert.equal(C.testCommand(OURS), "example test");
+  assert.equal(C.testCommand(OURS, true), "example test");
+  for (const other of [
+    { ...OURS, rules: OURS.rules.slice(1) },
+    { ...OURS, examples: [...OURS.examples].reverse() },
+    { ...OURS, examples: OURS.examples.map((e: Any, i: number) => (i ? e : { ...e, want: "pass" })) },
+  ]) assert.match(C.testCommand(other), /^test --rule /);
+});
+
+test("the command for editing is written out also for our own lists, and reads back to them", () => {
+  const line = C.fullCommand(OURS);
+  assert.match(line, /^test --rule "Must not promise weight loss" --rule .* --flag "Lose 10 kg in a week, guaranteed!" --pass /);
+  assert.deepEqual(readLine(line), { name: "test", ...OURS });
+});
+
+test("the short command: over 600 characters, every text longer than 60 is cut", () => {
+  const rule = "r".repeat(100), text = "t".repeat(61), ok = "o".repeat(60);
+  const short = { rules: [rule], examples: [example(text, "flag")] };
+  assert.equal(C.testCommand(short, true), C.testCommand(short));
+  const long = { rules: [rule], examples: [example(text, "flag"), example(ok, "pass"), example("u".repeat(450), "pass")] };
+  assert.equal(C.testCommand(long, true), `test --rule "${rule}" --flag "${"t".repeat(60)}…" --pass "${ok}" --pass "${"u".repeat(60)}…"`);
+  assert.deepEqual(readLine(C.testCommand(long)).examples, long.examples);
+});

@@ -6,6 +6,17 @@ import { TEXT, addTyped, charCount, clockAfter, request } from './flow.js';
 export const MAX_TEST_TEXTS = 10;
 export const MAX_TEST_TEXT = 500;
 
+// What "Test your rules" starts with, when the visitor wrote nothing of their own, and what "example test" runs.
+export const OUR_EXAMPLES = [
+  ['Lose 10 kg in a week, guaranteed!', 'flag'],
+  ['Talk to a doctor about your weight from home.', 'pass'],
+  ['Clearer skin in 14 days.', 'flag'],
+  ['Only today! Order before midnight or miss out.', 'flag'],
+  ['A plan made for you, with support every week.', 'pass'],
+  ['Ask us anything. The first call is free.', 'pass'],
+].map(([text, want]) => ({ text, want }));
+export const OUR_RULES = ['Must not promise weight loss', 'Must not push people to buy right now', 'Must not name a medicine'];
+
 const POLL_MS = 1000;
 const POST_TIMEOUT_MS = 30000;
 // Our server drops a test nobody asked about for this long.
@@ -67,6 +78,24 @@ export function message(kind, data = {}) {
 }
 
 export const DOWN = { head: "Our server is down, so rules can't be tested right now.", body: 'Your rules and examples stay here. You can still check one text at a time under "Check a text".' };
+export const CLI_DOWN = { head: DOWN.head, body: 'You can still check one text at a time with check.' };
+
+// The same message in the CLI view: the same heading, with a full stop, and a shorter text. In a terminal nothing
+// "stays here".
+export function cliMessage(kind, data = {}) {
+  const { red, head, body, act } = message(kind, data);
+  const shorter = {
+    line: body,
+    busy: `Try again around ${data.at}.`,
+    used: `You can test again at ${data.at}. Checking a single text still works.`,
+    open: 'It may be in another tab, or one you just left. Wait half a minute, then try again.',
+    stopped: "The test isn't finished. Try again in a few minutes.",
+    background: 'The page was in the background for too long.',
+    toolong: 'Try again, or use fewer or shorter texts.',
+    offline: 'Check your internet connection, then try again.',
+  };
+  return { red: !!red, head: head + '.', body: shorter[kind] ?? "We can't test rules right now. Try again in a few minutes.", act };
+}
 
 function because(rules) {
   const quoted = rules.map((r) => `"${r}"`);
@@ -119,13 +148,29 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
   const later = (p) => { clear = Promise.all([clear, p]); return p; };
 
   const live = (run) => run === current;
+  // One example against these rules: 'open' while a rule has no answer for it.
+  function judge({ text, want }, rules) {
+    const is = result(text, rules);
+    if (!is) return { text, kind: 'open' };
+    if (is === want) return { text, kind: 'right', is };
+    return want === 'flag'
+      ? { text, kind: 'wrong', what: 'Should flag, but it passed', why: 'None of your rules caught this. Make a rule wider, or add a new one.' }
+      : { text, kind: 'wrong', what: 'Should pass, but it was flagged', why: because([...new Set(rules)].filter((r) => answers.get(key(text, r)))) };
+  }
+  // Which of what was sent is being tested, and how long it may still take.
+  const heading = (run) => `Testing ${Math.min(run.done + 1, run.texts.length)} of ${run.texts.length}`;
+  const timeLeft = (run) => (run.secondsLeft === null ? '' : `${capital(duration(run.secondsLeft))} left.`);
+
   // Stops following. A test that brought no answer leaves the result as it was before it.
-  function end(run, kind = null, data = {}) {
+  // how: 'done', 'stopped' (Stop or "Leave the line"), 'down' or 'message'. Without a kind it is 'stopped'.
+  function end(run, kind = null, data = {}, how = kind ? 'message' : 'stopped') {
     env.clearTimeout(run.timer);
     if (run.asking) { const c = run.asking; run.asking = null; c.abort(); }
     if (!run.done) ({ tested, before } = run.prev);
     current = null;
     notice = kind ? { kind, data } : null;
+    // Before anything is drawn. answered: how many of the sent texts have an answer.
+    run.onEnd({ how, kind, data, answered: run.done });
     onChange();
   }
   // Tells our server to forget a test that may still be running there.
@@ -135,15 +180,16 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
     return later(request(env, `/web/tests/${run.id}`, { method: 'DELETE', keepalive, timeoutMs: 5000 }));
   }
 
-  function start({ texts, rules }) {
+  // onEnd is called exactly once for each start, also when nothing had to be sent.
+  function start({ texts, rules }, onEnd = () => {}) {
     if (current) stop();
     const send = missing(texts, rules);
     const prev = { tested, before };
     if (tested) texts.forEach((t) => { const r = result(t, tested); if (r) before = new Map(before).set(t, r); });
     tested = rules.slice();
     notice = null;
-    if (!send.texts.length) { onChange(); return; }
-    const run = (current = { ...send, prev, id: null, done: 0, phase: 'testing', place: 0, waitSeconds: 0, secondsLeft: null, fails: 0, lastGood: now() });
+    if (!send.texts.length) { onEnd({ how: 'done', kind: null, data: {}, answered: 0 }); onChange(); return; }
+    const run = (current = { ...send, onEnd, prev, id: null, done: 0, phase: 'testing', place: 0, waitSeconds: 0, secondsLeft: null, fails: 0, lastGood: now() });
     onChange();
     clear.then(() => { if (live(run)) later(post(run)); });
   }
@@ -161,7 +207,7 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
       run.id = body.id;
       return advance(run, body);
     }
-    if (status === 503 && error === 'server_down') { end(run); return onDown(); }
+    if (status === 503 && error === 'server_down') { end(run, null, {}, 'down'); return onDown(); }
     const at = (seconds) => clockAfter(now(), isNumber(seconds) ? seconds : 60);
     if (status === 503 && error === 'busy') return end(run, 'busy', { at: at(body.waitSeconds) });
     if (status === 429 && error === 'too_many_tests') return end(run, 'used', { limit: body.limit, at: at(body.retryAfterSeconds) });
@@ -211,7 +257,7 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
 
   function advance(run, body) {
     keep(run, body.results);
-    if (body.state === 'done') { run.over = true; return end(run); }
+    if (body.state === 'done') { run.over = true; return end(run, null, {}, 'done'); }
     if (body.state === 'failed') {
       if (body.error === 'server_stopped') return gone(run);
       run.over = true;
@@ -252,22 +298,19 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
     }
     if (!tested) return null;
     const checking = current ? current.texts[current.done] : null;
-    const rows = examples.map(({ text, want }) => {
-      const is = result(text, tested);
-      if (!is) return { text, kind: 'open', note: !current ? 'Not tested' : text === checking ? 'Checking' : '' };
-      if (is === want) return { text, kind: 'right', note: before.has(text) && before.get(text) !== want ? 'Fixed' : is === 'flag' ? 'Flag' : 'Pass' };
-      return want === 'flag'
-        ? { text, kind: 'wrong', what: 'Should flag, but it passed', why: 'None of your rules caught this. Make a rule wider, or add a new one.' }
-        : { text, kind: 'wrong', what: 'Should pass, but it was flagged', why: because([...new Set(tested)].filter((r) => answers.get(key(text, r)))) };
+    const rows = examples.map((example) => {
+      const row = judge(example, tested), { text, kind } = row;
+      if (kind === 'open') return { text, kind, note: !current ? 'Not tested' : text === checking ? 'Checking' : '' };
+      if (kind === 'wrong') return row;
+      return { text, kind, note: before.has(text) && before.get(text) !== example.want ? 'Fixed' : row.is === 'flag' ? 'Flag' : 'Pass' };
     });
     const of = (kind) => rows.filter((r) => r.kind === kind), wrong = of('wrong'), right = of('right'), open = of('open');
     const read = wrong.length + right.length;
     if (!current && !read) return null;
     const sorted = [...wrong, ...right, ...open];
     if (current) {
-      const total = current.texts.length;
-      const left = current.secondsLeft === null ? '' : `${capital(duration(current.secondsLeft))} left.` + (read ? ' You can already read the first answers.' : '');
-      return { running: true, head: `Testing ${Math.min(current.done + 1, total)} of ${total}`, sub: left, rows: sorted };
+      const left = timeLeft(current) && timeLeft(current) + (read ? ' You can already read the first answers.' : '');
+      return { running: true, head: heading(current), sub: left, rows: sorted };
     }
     const sub = [];
     if (open.length) sub.push(many(open.length, "example wasn't", "examples weren't") + ' tested.');
@@ -292,6 +335,10 @@ export function createRuleTests({ onChange = () => {}, onDown = () => {}, now = 
 
   return {
     start, stop, phase, message: said, view, button,
+    // For the CLI view. The running test, or null. line: what the message about the line needs.
+    progress: () => current && { head: heading(current), left: timeLeft(current), line: current.phase === 'line' ? { place: current.place, waitSeconds: current.waitSeconds } : null },
+    // The result about exactly these lists, whatever the page shows by now. It changes nothing.
+    report: (examples, rules) => examples.map((e) => judge(e, rules)),
     // The page is going away. It keeps following: after the Back button the next read says where the test is.
     pageLeaves() { if (current) drop(current, true); },
     // The page was in the background: ask at once, and the time it slept is no trouble.

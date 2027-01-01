@@ -28,7 +28,7 @@ Try it: https://passorflag.com/?utm_source=github (no key needed)
 
 - Checks run on our own server. While a check waits, the page shows its real place in line; pass or flag comes first, then the exact words and the reasons.
 - The page sends a text to OpenRouter only after a click on a button that names OpenRouter (or `--openrouter` in the CLI), and says before that click that OpenRouter may store it.
-- `public/flow.js` turns every answer into what the page shows. It has no DOM code, so `tests/flow.test.ts` can test all of it. `public/rule-tests.js` does the same for [Test your rules](#test-your-rules) (`tests/rule-tests-page.test.ts`), `public/cli.js` reads the commands, `public/notes.js` decides which [notes about a visit](#counting-visits) are sent, and `public/app.js` draws both views.
+- `public/flow.js` turns every answer into what the page shows. It has no DOM code, so `tests/flow.test.ts` can test all of it. `public/rule-tests.js` does the same for [Test your rules](#test-your-rules) (`tests/rule-tests-page.test.ts`), `public/cli.js` reads the commands, `public/cli-tests.js` builds the rows of a test in the CLI output, `public/notes.js` decides which [notes about a visit](#counting-visits) are sent, and `public/app.js` draws both views.
 - On Vercel, `/`, `/privacy` and `/terms` are answered by the app, and the other files come from the CDN. The security headers and the Content Security Policy are in `vercel.json`; away from Vercel the app adds the same ones itself.
 
 Locally, `npm run dev` serves it at http://localhost:3000. The fonts (Courier Prime, Libre Franklin) are in `public/fonts/` with their licenses.
@@ -157,7 +157,7 @@ Own checks still `pending` after 10 minutes (the visitor closed the page before 
 
 ### Test your rules
 
-You write rules and add up to 10 texts where you already know the right answer; all of them are checked, so you can see where our answer differs from yours. These are the server's routes. **The web page has it, hidden until it goes live: add `?tests=on` to its address.** The CLI view doesn't have it. Your own "should pass" or "should flag" is never sent: the page compares.
+You write rules and add up to 10 texts where you already know the right answer; all of them are checked, so you can see where our answer differs from yours. These are the server's routes. **The web page has it, hidden until it goes live: add `?tests=on` to its address.** The CLI view has it too, with `test --rule "…" --flag "…" --pass "…"` and `example test`. Your own "should pass" or "should flag" is never sent: the page compares.
 
 - Only on our own server. A test never goes to OpenRouter, and there is no option for it.
 - Only pass or flag and which rules were broken: no words and no reasons.
