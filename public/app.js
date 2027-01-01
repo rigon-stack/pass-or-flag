@@ -2,7 +2,7 @@
 // file draws it. Everything a visitor types and everything the API returns is put in the page as text (textContent and
 // text nodes), never as HTML.
 import { downRows, endRows, runningRows } from './cli-tests.js';
-import { command, helpLines, parse, testCommand } from './cli.js';
+import { command, fullCommand, helpLines, parse, testCommand } from './cli.js';
 import { MAX_RULE, MAX_RULES, TEXT, addTyped, banner, charCount, checkAction, createFlow, createGuard, feedbackProblem, lines, notice, readForm, resultOf, ruleCount, sendFeedback, textCount } from './flow.js';
 import { arrivedFrom, createNotes, createSwitch } from './notes.js';
 import { DOWN, EXAMPLE_TEXT, MAX_TEST_TEXT, MAX_TEST_TEXTS, OUR_EXAMPLES, OUR_RULES, createRuleTests, exampleCount, offersRules, readTest } from './rule-tests.js';
@@ -679,8 +679,8 @@ function launch(lists) {
   });
 }
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
-// The command as the prompt holds it: line breaks in a text become spaces, as for a check.
-const promptCommand = ({ examples, rules }) => testCommand({ examples: examples.map((e) => ({ ...e, text: oneLine(e.text) })), rules });
+// Lists as the prompt can hold them: line breaks in a text become spaces, as for a check.
+const forPrompt = ({ examples, rules }) => ({ examples: examples.map((e) => ({ ...e, text: oneLine(e.text) })), rules });
 // A text that comes back from the prompt keeps the line breaks it has in the list, so its answers still count.
 function asListed(examples) {
   const left = state.examples.map((e) => e.text);
@@ -709,7 +709,8 @@ function startTest(lists, base = {}) {
 }
 // "Edit this command": the full command in the prompt, ready to change.
 function editTest(lists) {
-  setState({ input: promptCommand(lists) }, () => {
+  // Written out also for our own lists: "example test" has nothing to edit.
+  setState({ input: fullCommand(forPrompt(lists)) }, () => {
     toEnd();
     // Also on a touch screen: the click asks to type.
     goTo(el.cmd);
@@ -1112,7 +1113,7 @@ function show(view, then) {
     if (TESTS && st.side === 'test') {
       const lists = { examples: st.examples, rules: st.rules };
       const fresh = tests.phase() === 'idle' && st.examples.length && JSON.stringify(lists) !== JSON.stringify(st.lastTest);
-      next.input = fresh ? promptCommand(lists) : '';
+      next.input = fresh ? testCommand(forPrompt(lists)) : '';
       // In the history too, so the arrow up brings it back.
       if (fresh && st.hist.at(-1) !== next.input) next.hist = st.hist.concat(next.input);
       if (fresh) next.at = (next.hist || st.hist).length;

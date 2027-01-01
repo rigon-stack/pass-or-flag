@@ -623,6 +623,12 @@ test('exactly our examples and rules are written as "example test"', () => {
   ]) assert.match(C.testCommand(other), /^test --rule /);
 });
 
+test("the command for editing is written out also for our own lists, and reads back to them", () => {
+  const line = C.fullCommand(OURS);
+  assert.match(line, /^test --rule "Must not promise weight loss" --rule .* --flag "Lose 10 kg in a week, guaranteed!" --pass /);
+  assert.deepEqual(readLine(line), { name: "test", ...OURS });
+});
+
 test("the short command: over 600 characters, every text longer than 60 is cut", () => {
   const rule = "r".repeat(100), text = "t".repeat(61), ok = "o".repeat(60);
   const short = { rules: [rule], examples: [example(text, "flag")] };

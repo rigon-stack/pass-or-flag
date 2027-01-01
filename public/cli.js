@@ -66,9 +66,9 @@ export function command({ text, rules, noSave, openRouter }, short) {
   return 'check ' + q(t) + rules.map((r) => ' --rule ' + q(r)).join('') + (noSave ? ' --no-save' : '') + (openRouter ? ' --openrouter' : '');
 }
 
-// The rules first, then the texts in their order. A backslash at the very end would take the closing quote with it, so a
+// Always written out, also when the lists are ours. The rules first, then the texts in their order. A backslash at the very end would take the closing quote with it, so a
 // space follows it, which reading drops again.
-function written({ examples, rules }, short) {
+export function fullCommand({ examples, rules }, short) {
   const inQuotes = (s) => q(s.endsWith('\\') ? s + ' ' : s);
   const put = (texts) => 'test' + rules.map((r) => ' --rule ' + inQuotes(r)).join('') + examples.map((e, i) => ` --${e.want} ${inQuotes(texts[i])}`).join('');
   const texts = examples.map((e) => e.text), full = put(texts);
@@ -79,7 +79,7 @@ const pairs = (examples) => examples.map((e) => [e.text, e.want]);
 
 // The command for a test of these. short: for the line in the output.
 export function testCommand(lists, short) {
-  return same(lists.rules, OUR_RULES) && same(pairs(lists.examples), pairs(OUR_EXAMPLES)) ? 'example test' : written(lists, short);
+  return same(lists.rules, OUR_RULES) && same(pairs(lists.examples), pairs(OUR_EXAMPLES)) ? 'example test' : fullCommand(lists, short);
 }
 
 // "test" and what follows it. Nothing is sent when there is a mistake.
@@ -99,7 +99,7 @@ function readTestCommand(line, args) {
 
   const wrong = (error) => {
     if (charCount(line) <= LONG_COMMAND) return { error };
-    const typed = written({ examples, rules }, true).slice('test'.length);
+    const typed = fullCommand({ examples, rules }, true).slice('test'.length);
     return { error, shown: 'test' + (before ? ' ' + cut(before) : '') + typed + (noSave ? ' --no-save' : '') + (openRouter ? ' --openrouter' : '') };
   };
   if (noSave) return wrong("The texts of a test are never saved, so test doesn't need --no-save.");
